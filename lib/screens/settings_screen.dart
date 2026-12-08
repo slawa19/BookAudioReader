@@ -67,7 +67,33 @@ class _SettingsScreenState extends State<SettingsScreen> {
   Future<void> _chooseLanguage() async {
     final picked = await showScrollableSheet<String>(context, (context) => _LanguageSheet(current: s.settings.language));
     // An empty string — "Same as system".
-    if (picked != null) s.settings.language = picked.isEmpty ? null : picked;
+    if (picked != null) {
+      final next = picked.isEmpty ? null : picked;
+      if (next != s.settings.language) {
+        s.settings.language = next;
+        if (s.settings.translationLanguage == null) {
+          final activeId = s.narration.bookId;
+          if (activeId != null) s.translator?.cancelBook(activeId);
+          s.narration.restartSession();
+        }
+      }
+    }
+  }
+
+  Future<void> _chooseTranslationLanguage() async {
+    final picked = await showScrollableSheet<String>(
+      context,
+      (context) => _TranslationLanguageSheet(current: s.settings.translationLanguage),
+    );
+    if (picked != null) {
+      final next = picked.isEmpty ? null : picked;
+      if (next != s.settings.translationLanguage) {
+        s.settings.translationLanguage = next;
+        final activeId = s.narration.bookId;
+        if (activeId != null) s.translator?.cancelBook(activeId);
+        s.narration.restartSession();
+      }
+    }
   }
 
   Future<void> _clear() async {
@@ -142,6 +168,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             final languageName = settings.language == null
                 ? l10n.asSystem
                 : interfaceLanguages(l10n).firstWhere((e) => e.$1 == settings.language, orElse: () => ('', l10n.asSystem)).$2;
+            final translationLanguageName = translationLanguageLabel(l10n, settings.translationLanguage);
             return CustomScrollView(slivers: [
               SliverAppBar.large(title: Text(l10n.settings)),
               SliverPadding(
@@ -241,6 +268,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       subtitle: Text(languageName),
                       trailing: const Icon(Icons.chevron_right_rounded),
                       onTap: _chooseLanguage,
+                    ),
+                    ListTile(
+                      key: const Key('settings-translation-language'),
+                      leading: const Icon(Icons.g_translate_rounded),
+                      title: Text(l10n.translationLanguage),
+                      subtitle: Text(translationLanguageName),
+                      trailing: const Icon(Icons.chevron_right_rounded),
+                      onTap: _chooseTranslationLanguage,
                     ),
                   ]),
                   const SizedBox(height: 12),
@@ -374,6 +409,38 @@ class _LanguageSheet extends StatelessWidget {
             padding: const EdgeInsets.symmetric(horizontal: 12),
             child: ListTile(
               key: Key('language-${code.isEmpty ? 'system' : code}'),
+              selected: (current ?? '') == code,
+              leading: Radio<String>(value: code),
+              title: Text(name, style: (current ?? '') == code ? TextStyle(color: scheme.onSurface) : null),
+              onTap: () => Navigator.pop(context, code),
+            ),
+          ),
+        const SizedBox(height: 16),
+      ]),
+    );
+  }
+}
+
+/// Global target translation language (Spec 004, FR-5): "Same as interface" plus supported target languages.
+class _TranslationLanguageSheet extends StatelessWidget {
+  const _TranslationLanguageSheet({required this.current});
+
+  final String? current;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    final scheme = Theme.of(context).colorScheme;
+    return RadioGroup<String>(
+      groupValue: current ?? '',
+      onChanged: (v) => Navigator.pop(context, v),
+      child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        sheetTitle(context, l10n.translationLanguage),
+        for (final (code, name) in [('', l10n.sameAsInterface), ...translationLanguages(l10n)])
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            child: ListTile(
+              key: Key('translation-language-${code.isEmpty ? 'interface' : code}'),
               selected: (current ?? '') == code,
               leading: Radio<String>(value: code),
               title: Text(name, style: (current ?? '') == code ? TextStyle(color: scheme.onSurface) : null),

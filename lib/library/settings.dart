@@ -43,6 +43,7 @@ class AppSettings extends ChangeNotifier {
   String _modelId;
   String? _apiKey;
   String? _language;
+  String? _translationLanguage;
   bool _notificationsAsked = false;
 
   ThemeChoice get theme => _theme;
@@ -53,6 +54,13 @@ class AppSettings extends ChangeNotifier {
 
   /// Interface language: a language code or `null` — "Same as system" (the phone language; if unsupported — English).
   String? get language => _language;
+
+  /// Global target translation language: a language code or `null` — "Same as interface" (Spec 004, FR-5).
+  String? get translationLanguage => _translationLanguage;
+
+  /// Resolves [translationLanguage] against the active interface language code.
+  String effectiveTranslationLanguage(String interfaceLanguageCode) =>
+      resolveTranslationLanguage(_translationLanguage, interfaceLanguageCode);
 
   /// Whether the system was already asked for the notification permission: it is asked once (A§7).
   bool get notificationsAsked => _notificationsAsked;
@@ -65,6 +73,7 @@ class AppSettings extends ChangeNotifier {
     'voice': voice,
     'modelId': modelId,
     'language': language,
+    'translationLanguage': translationLanguage,
     'notificationsAsked': notificationsAsked,
   };
 
@@ -75,6 +84,7 @@ class AppSettings extends ChangeNotifier {
     if (json['voice'] case final String value) _voice = value;
     if (json['modelId'] case final String value) _modelId = value;
     _language = json['language'] is String ? json['language']! as String : null;
+    _translationLanguage = json['translationLanguage'] is String ? json['translationLanguage']! as String : null;
     _notificationsAsked = json['notificationsAsked'] == true;
     notifyListeners();
   }
@@ -91,6 +101,8 @@ class AppSettings extends ChangeNotifier {
 
   set theme(ThemeChoice v) => _set(() => _theme = v);
   set language(String? v) => _set(() => _language = v);
+  set translationLanguage(String? v) =>
+      _set(() => _translationLanguage = (v == null || v.isEmpty) ? null : v);
   set fontStep(int v) =>
       _set(() => _fontStep = v.clamp(0, fontSteps.length - 1));
   set speed(double v) => _set(() => _speed = v);
@@ -142,3 +154,9 @@ class AppSettings extends ChangeNotifier {
     notifyListeners();
   }
 }
+
+/// Resolves global [translationLanguage] override against [interfaceLanguageCode] (Spec 004, FR-5).
+String resolveTranslationLanguage(String? translationLanguage, String interfaceLanguageCode) =>
+    (translationLanguage != null && translationLanguage.isNotEmpty)
+        ? translationLanguage
+        : interfaceLanguageCode;

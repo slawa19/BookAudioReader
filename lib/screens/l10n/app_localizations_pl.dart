@@ -594,4 +594,78 @@ class AppLocalizationsPl extends AppLocalizations {
 
   @override
   String get voiceCharConversational => 'rozmowny';
+
+  @override
+  String get translationLanguage => 'Język tłumaczenia';
+
+  @override
+  String get sameAsInterface => 'Jak interfejs';
+
+  @override
+  String get readingMode => 'Tekst na ekranie';
+
+  @override
+  String get viewOriginal => 'Oryginał';
+
+  @override
+  String get viewTranslation => 'Tłumaczenie';
+
+  @override
+  String get viewBilingual => 'Dwujęzyczny';
+
+  @override
+  String get narrationSource => 'Język lektora';
+
+  @override
+  String get translateChapterAhead => 'Przetłumacz rozdział';
+
+  @override
+  String get retranslateChapter => 'Przetłumacz ponownie';
+
+  @override
+  String get translatingProgress => 'Tłumaczenie…';
+
+  @override
+  String translationSettingsHint(String lang) {
+    return 'Język docelowy: $lang';
+  }
+
+  @override
+  String get changeInSettings => 'Ustawienia';
+
+  @override
+  String get recapTitle => 'Co było wcześniej?';
+
+  @override
+  String get recapLoading => 'Tworzę streszczenie bez spoilerów…';
+
+  @override
+  String get recapEmpty =>
+      'Brak treści do streszczenia — przeczytaj trochę dalej.';
+
+  @override
+  String get recapCharacters => 'Postacie i miejsca';
+
+  @override
+  String get recapLiveChapter => 'Bieżący rozdział (do tego miejsca)';
+
+  @override
+  String get recapRetry => 'Ponów';
+
+  @override
+  String recapProgress(int done, int total) {
+    return 'Przetworzono sekcji: $done z $total';
+  }
+
+  @override
+  String get langEs => 'Español';
+
+  @override
+  String get langFr => 'Français';
+
+  @override
+  String get langIt => 'Italiano';
+
+  @override
+  String get langPt => 'Português';
 }

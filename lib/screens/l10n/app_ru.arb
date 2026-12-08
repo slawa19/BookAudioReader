@@ -473,5 +473,45 @@
   "voiceCharConversational": "разговорный",
   "@voiceCharConversational": {
     "description": "Voice character"
-  }
+  },
+  "translationLanguage": "Язык перевода",
+  "sameAsInterface": "Как интерфейс",
+  "readingMode": "Текст на экране",
+  "viewOriginal": "Оригинал",
+  "viewTranslation": "Перевод",
+  "viewBilingual": "Двуязычный",
+  "narrationSource": "Язык озвучки",
+  "translateChapterAhead": "Перевести всю главу",
+  "retranslateChapter": "Перевести главу заново",
+  "translatingProgress": "Перевожу…",
+  "translationSettingsHint": "Целевой язык: {lang}",
+  "@translationSettingsHint": {
+    "placeholders": {
+      "lang": {
+        "type": "String"
+      }
+    }
+  },
+  "changeInSettings": "В настройках",
+  "recapTitle": "Что было раньше?",
+  "recapLoading": "Собираю пересказ без спойлеров…",
+  "recapEmpty": "Пока нечего пересказывать — прочитайте немного вперёд.",
+  "recapCharacters": "Персонажи и места",
+  "recapLiveChapter": "Текущая глава (до места чтения)",
+  "recapRetry": "Повторить",
+  "recapProgress": "Обработано разделов: {done} из {total}",
+  "@recapProgress": {
+    "placeholders": {
+      "done": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
+    }
+  },
+  "langEs": "Español",
+  "langFr": "Français",
+  "langIt": "Italiano",
+  "langPt": "Português"
 }

@@ -7,6 +7,8 @@ import '../playback/chapter_download.dart';
 import '../playback/narration.dart';
 import '../playback/tariffs.dart';
 import '../playback/voice_sample.dart';
+import '../translation/coordinator.dart';
+import '../translation/recap.dart';
 import 'reader_sheets.dart';
 
 /// Everything the screens get from the assembly root (`app`): dependencies are passed into constructors (A§8).
@@ -28,6 +30,9 @@ class AppServices {
     this.onFlush,
     this.openBook,
     this.fakeTts = false,
+    this.translator,
+    this.recap,
+    this.translationLanguage,
   });
 
   /// Theme colors for the preview in "Text appearance": the palettes live in `app`.
@@ -38,6 +43,13 @@ class AppServices {
 
   /// The fake-build flag comes from app, without a reverse import screens → app.
   final bool fakeTts;
+  final TranslationCoordinator? translator;
+  final RecapCoordinator? recap;
+  final String Function()? translationLanguage;
+
+  String effectiveTranslationLanguage(String interfaceLanguageCode) =>
+      translationLanguage?.call() ??
+      resolveTranslationLanguage(settings.translationLanguage, interfaceLanguageCode);
   final NarrationController narration;
   final ChapterDownloads downloads;
   final VoiceSampler sampler;

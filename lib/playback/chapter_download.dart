@@ -12,11 +12,24 @@ import '../tts/engine.dart';
 import '../tts/voices.dart';
 import 'tariffs.dart';
 
-VoiceProfile bookVoiceProfile(Book book, Library library, AppSettings settings) => VoiceProfile(
-  voiceId: library.bookVoice(book.id) ?? settings.voice,
-  model: settings.modelId,
-  style: readingStyleFor(book.language),
-);
+VoiceProfile bookVoiceProfile(
+  Book book,
+  Library library,
+  AppSettings settings, {
+  String? translationLanguage,
+}) {
+  final source = library.bookNarrationSource(book.id);
+  final effectiveLang = source == NarrationSource.translation &&
+          translationLanguage != null &&
+          translationLanguage.isNotEmpty
+      ? translationLanguage
+      : book.language;
+  return VoiceProfile(
+    voiceId: library.bookVoice(book.id) ?? settings.voice,
+    model: settings.modelId,
+    style: readingStyleFor(effectiveLang),
+  );
+}
 
 enum DownloadStatus { running, failed }
 

@@ -1,14 +1,11 @@
-// Atomic on-disk persistence for translated chapters, notes, and TranslationMemory (Spec 004, D4, D5, FR-4). Pure Dart.
-
-import 'dart:async';
-import 'dart:convert';
-import 'dart:io';
-
-import 'package:crypto/crypto.dart';
+// Atomic persistence interfaces and pure-Dart in-memory store for translated chapters, notes, and TranslationMemory
+// (Spec 004, D4, D5, FR-4). Pure Dart, no Flutter or dart:io.
 
 import '../book/model.dart';
 import 'engine.dart';
 import 'memory.dart';
+
+String safeLangSegment(String raw) => raw.replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '_');
 
 class TranslatedBlock {
   const TranslatedBlock({
@@ -174,48 +171,15 @@ abstract interface class TranslationStore {
   Future<void> deleteBook(String bookId);
 }
 
-class FileTranslationStore implements TranslationStore {
-  FileTranslationStore(this.root);
+/// Pure-Dart in-memory [TranslationStore] for prototype, web, and unit tests.
+class MemoryTranslationStore implements TranslationStore {
+  final Map<String, ChapterTranslation> _chapters = {};
+  final Map<String, ({int parserVersion, TranslationMemory memory})> _memories = {};
+  final Map<String, TranslatedNote> _notes = {};
 
-  final Directory root;
-  final Map<String, Future<void>> _locks = {};
-  var _tmpCounter = 0;
-
-  Future<T> _serialized<T>(String key, Future<T> Function() action) {
-    final prev = _locks[key] ?? Future.value();
-    final completer = Completer<void>();
-    final next = completer.future;
-    _locks[key] = next;
-    return prev.then((_) => action()).whenComplete(() {
-      if (identical(_locks[key], next)) {
-        _locks.remove(key);
-      }
-      completer.complete();
-    });
-  }
-
-  Directory _langDir(String bookId, String targetLang) =>
-      Directory('${root.path}/books/$bookId/translations/${_safeSegment(targetLang)}');
-
-  File _chapterFile(String bookId, String targetLang, int chapterIndex) =>
-      File('${_langDir(bookId, targetLang).path}/ch_$chapterIndex.json');
-
-  File _memoryFile(String bookId, String targetLang) =>
-      File('${_langDir(bookId, targetLang).path}/memory.json');
-
-  File _noteFile(String bookId, String targetLang, String noteId) {
-    final digest = sha256.convert(utf8.encode(noteId)).toString().substring(0, 16);
-    return File('${_langDir(bookId, targetLang).path}/notes/$digest.json');
-  }
-
-  String _safeSegment(String raw) => raw.replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '_');
-
-  Future<void> _writeJsonAtomic(File target, Map<String, Object?> data) async {
-    await target.parent.create(recursive: true);
-    final tmp = File('${target.path}.${_tmpCounter++}.tmp');
-    await tmp.writeAsString(jsonEncode(data), flush: true);
-    await tmp.rename(target.path);
-  }
+  String _chKey(String bookId, String lang, int ch) => '$bookId::${safeLangSegment(lang)}::$ch';
+  String _memKey(String bookId, String lang) => '$bookId::${safeLangSegment(lang)}';
+  String _noteKey(String bookId, String lang, String noteId) => '$bookId::${safeLangSegment(lang)}::$noteId';
 
   @override
   Future<ChapterTranslation?> loadChapter(
@@ -224,19 +188,9 @@ class FileTranslationStore implements TranslationStore {
     required String targetLang,
     required int parserVersion,
   }) async {
-    final file = _chapterFile(bookId, targetLang, chapterIndex);
-    if (!await file.exists()) return null;
-    try {
-      final decoded = jsonDecode(await file.readAsString()) as Map<String, Object?>;
-      final chapter = ChapterTranslation.fromJson(decoded);
-      // Structural invalidation only on parserVersion or targetLang mismatch; never on translatorVersion or model (D5).
-      if (chapter.parserVersion != parserVersion || chapter.targetLang != targetLang) {
-        return null;
-      }
-      return chapter;
-    } catch (_) {
-      return null;
-    }
+    final ch = _chapters[_chKey(bookId, targetLang, chapterIndex)];
+    if (ch == null || ch.parserVersion != parserVersion || ch.targetLang != targetLang) return null;
+    return ch;
   }
 
   @override
@@ -245,17 +199,9 @@ class FileTranslationStore implements TranslationStore {
     required String targetLang,
     required int parserVersion,
   }) async {
-    final file = _memoryFile(bookId, targetLang);
-    if (!await file.exists()) return TranslationMemory();
-    try {
-      final decoded = jsonDecode(await file.readAsString()) as Map<String, Object?>;
-      if ((decoded['parserVersion'] as int? ?? 1) != parserVersion) {
-        return TranslationMemory();
-      }
-      return TranslationMemory.fromJson(decoded);
-    } catch (_) {
-      return TranslationMemory();
-    }
+    final entry = _memories[_memKey(bookId, targetLang)];
+    if (entry == null || entry.parserVersion != parserVersion) return TranslationMemory();
+    return entry.memory.copy();
   }
 
   @override
@@ -269,36 +215,22 @@ class FileTranslationStore implements TranslationStore {
     required Map<int, TranslatedBlock> newBlocks,
     required TranslationMemory memory,
     bool Function()? cancelled,
-  }) {
-    return _serialized('$bookId::$targetLang', () async {
-      if (cancelled != null && cancelled()) return;
-      final existing = await loadChapter(
-        bookId,
-        chapterIndex,
-        targetLang: targetLang,
-        parserVersion: parserVersion,
-      );
-      if (cancelled != null && cancelled()) return;
-      final mergedBlocks = <int, TranslatedBlock>{
-        ...?existing?.blocks,
-        ...newBlocks,
-      };
-      final chapter = ChapterTranslation(
-        chapterIndex: chapterIndex,
-        parserVersion: parserVersion,
-        targetLang: targetLang,
-        translatorVersion: translatorVersion,
-        model: model,
-        blocks: mergedBlocks,
-      );
-      await _writeJsonAtomic(_chapterFile(bookId, targetLang, chapterIndex), chapter.toJson());
-      if (cancelled != null && cancelled()) return;
-      await _writeJsonAtomic(_memoryFile(bookId, targetLang), {
-        'parserVersion': parserVersion,
-        'targetLang': targetLang,
-        ...memory.toJson(),
-      });
-    });
+  }) async {
+    if (cancelled != null && cancelled()) return;
+    final key = _chKey(bookId, targetLang, chapterIndex);
+    final existing = _chapters[key];
+    final validExisting = existing != null && existing.parserVersion == parserVersion && existing.targetLang == targetLang
+        ? existing.blocks
+        : const <int, TranslatedBlock>{};
+    _chapters[key] = ChapterTranslation(
+      chapterIndex: chapterIndex,
+      parserVersion: parserVersion,
+      targetLang: targetLang,
+      translatorVersion: translatorVersion,
+      model: model,
+      blocks: {...validExisting, ...newBlocks},
+    );
+    _memories[_memKey(bookId, targetLang)] = (parserVersion: parserVersion, memory: memory.copy());
   }
 
   @override
@@ -308,18 +240,9 @@ class FileTranslationStore implements TranslationStore {
     required String targetLang,
     required int parserVersion,
   }) async {
-    final file = _noteFile(bookId, targetLang, noteId);
-    if (!await file.exists()) return null;
-    try {
-      final decoded = jsonDecode(await file.readAsString()) as Map<String, Object?>;
-      final note = TranslatedNote.fromJson(decoded);
-      if (note.parserVersion != parserVersion || note.targetLang != targetLang || note.noteId != noteId) {
-        return null;
-      }
-      return note;
-    } catch (_) {
-      return null;
-    }
+    final note = _notes[_noteKey(bookId, targetLang, noteId)];
+    if (note == null || note.parserVersion != parserVersion || note.targetLang != targetLang) return null;
+    return note;
   }
 
   @override
@@ -327,11 +250,9 @@ class FileTranslationStore implements TranslationStore {
     String bookId,
     TranslatedNote note, {
     bool Function()? cancelled,
-  }) {
-    return _serialized('$bookId::${note.targetLang}', () async {
-      if (cancelled != null && cancelled()) return;
-      await _writeJsonAtomic(_noteFile(bookId, note.targetLang, note.noteId), note.toJson());
-    });
+  }) async {
+    if (cancelled != null && cancelled()) return;
+    _notes[_noteKey(bookId, note.targetLang, note.noteId)] = note;
   }
 
   @override
@@ -339,18 +260,15 @@ class FileTranslationStore implements TranslationStore {
     String bookId,
     int chapterIndex, {
     required String targetLang,
-  }) {
-    return _serialized('$bookId::$targetLang', () async {
-      final file = _chapterFile(bookId, targetLang, chapterIndex);
-      if (await file.exists()) await file.delete();
-    });
+  }) async {
+    _chapters.remove(_chKey(bookId, targetLang, chapterIndex));
   }
 
   @override
   Future<void> deleteBook(String bookId) async {
-    final dir = Directory('${root.path}/books/$bookId/translations');
-    if (await dir.exists()) {
-      await dir.delete(recursive: true);
-    }
+    final prefix = '$bookId::';
+    _chapters.removeWhere((k, _) => k.startsWith(prefix));
+    _memories.removeWhere((k, _) => k.startsWith(prefix));
+    _notes.removeWhere((k, _) => k.startsWith(prefix));
   }
 }

@@ -490,6 +490,18 @@ class FileLibrary extends Library {
   @override
   String? bookVoice(String bookId) =>
       _stored[bookId]!.state['voice'] as String?;
+  @override
+  ViewMode bookViewMode(String bookId) {
+    final raw = _stored[bookId]?.state['viewMode'] as String?;
+    return ViewMode.values.where((v) => v.name == raw).firstOrNull ?? ViewMode.original;
+  }
+  @override
+  NarrationSource bookNarrationSource(String bookId) {
+    final raw = _stored[bookId]?.state['narrationSource'] as String?;
+    final explicit = NarrationSource.values.where((v) => v.name == raw).firstOrNull;
+    if (explicit != null) return explicit;
+    return bookViewMode(bookId) == ViewMode.original ? NarrationSource.original : NarrationSource.translation;
+  }
 
   @override
   void savePosition(
@@ -515,6 +527,12 @@ class FileLibrary extends Library {
   @override
   void setBookVoice(String bookId, String? voice) =>
       _change(bookId, 'voice', voice);
+  @override
+  void setBookViewMode(String bookId, ViewMode mode) =>
+      _change(bookId, 'viewMode', mode == ViewMode.original ? null : mode.name);
+  @override
+  void setBookNarrationSource(String bookId, NarrationSource? source) =>
+      _change(bookId, 'narrationSource', source?.name);
   @override
   void markOpened(String bookId) =>
       _change(bookId, 'lastOpened', _timestamp('lastOpened'));

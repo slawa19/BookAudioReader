@@ -1,9 +1,13 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../book/model.dart';
+import '../library/library.dart';
 import '../library/settings.dart';
 import '../playback/narration.dart';
 import '../reader/page_style.dart';
+import '../translation/coordinator.dart';
+import '../translation/recap.dart';
+import '../translation/store.dart';
 import 'common.dart';
 
 /// The theme preview in the "Text appearance" sheet: background and text color. The palettes live in `app`, so they are
@@ -337,28 +341,477 @@ class _Option extends StatelessWidget {
   }
 }
 
-/// A footnote over the page, without a transition (FR-R3).
-Future<void> showNoteSheet(BuildContext context, {required Book book, required String noteId, required PageStyle style}) {
+/// A footnote over the page, without a transition (FR-R3), lazily translated when reading translation/bilingual (FR-2).
+Future<void> showNoteSheet(
+  BuildContext context, {
+  required Book book,
+  required String noteId,
+  required PageStyle style,
+  TranslationCoordinator? translator,
+  String? targetLang,
+}) {
   final note = book.notes[noteId];
   if (note == null) return Future.value();
   final number = _noteNumber(book, noteId);
   return showScrollableSheet<void>(context, (context) {
+    return _NoteSheetBody(
+      book: book,
+      noteId: noteId,
+      number: number,
+      note: note,
+      style: style,
+      translator: translator,
+      targetLang: targetLang,
+    );
+  });
+}
+
+class _NoteSheetBody extends StatefulWidget {
+  const _NoteSheetBody({
+    required this.book,
+    required this.noteId,
+    required this.number,
+    required this.note,
+    required this.style,
+    this.translator,
+    this.targetLang,
+  });
+
+  final Book book;
+  final String noteId;
+  final String number;
+  final Note note;
+  final PageStyle style;
+  final TranslationCoordinator? translator;
+  final String? targetLang;
+
+  @override
+  State<_NoteSheetBody> createState() => _NoteSheetBodyState();
+}
+
+class _NoteSheetBodyState extends State<_NoteSheetBody> {
+  TranslatedNote? _translated;
+  bool _loading = false;
+
+  @override
+  void initState() {
+    super.initState();
+    final tr = widget.translator;
+    final lang = widget.targetLang;
+    if (tr != null && lang != null && lang.isNotEmpty) {
+      _loading = true;
+      tr.translateNote(widget.book, widget.noteId, targetLang: lang).then((res) {
+        if (mounted) {
+          setState(() {
+            _translated = res;
+            _loading = false;
+          });
+        }
+      }, onError: (_) {
+        if (mounted) setState(() => _loading = false);
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
+    final texts = _translated != null
+        ? [for (final b in _translated!.blocks) b.displayText]
+        : [for (final b in widget.note.blocks) b.text];
     return Padding(
       key: const Key('note-sheet'),
       padding: const EdgeInsets.fromLTRB(24, 0, 24, 28),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text(context.l10n.note(number), style: theme.textTheme.titleSmall?.copyWith(color: scheme.primary)),
+        Row(children: [
+          Expanded(
+            child: Text(
+              context.l10n.note(widget.number),
+              style: theme.textTheme.titleSmall?.copyWith(color: scheme.primary),
+            ),
+          ),
+          if (_loading)
+            const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)),
+        ]),
         const SizedBox(height: 10),
-        for (final b in note.blocks)
+        for (final text in texts)
           Padding(
             padding: const EdgeInsets.only(bottom: 8),
-            child: Text(b.text, textScaler: TextScaler.noScaling, style: style.body.copyWith(color: scheme.onSurface)),
+            child: Text(text, textScaler: TextScaler.noScaling, style: widget.style.body.copyWith(color: scheme.onSurface)),
           ),
       ]),
     );
+  }
+}
+
+/// Reading & Translation sheet ("文A", Spec 004 FR-5): screen mode, decoupled narration source, chapter translation.
+Future<void> showTranslationSheet(
+  BuildContext context, {
+  required Book book,
+  required int chapterIndex,
+  required Library library,
+  required String effectiveTargetLang,
+  required TranslationCoordinator? translator,
+  required VoidCallback onNarrationSourceChanged,
+  required VoidCallback onOpenSettings,
+}) {
+  return showScrollableSheet<void>(context, (context) {
+    return _TranslationSheetBody(
+      book: book,
+      chapterIndex: chapterIndex,
+      library: library,
+      effectiveTargetLang: effectiveTargetLang,
+      translator: translator,
+      onNarrationSourceChanged: onNarrationSourceChanged,
+      onOpenSettings: onOpenSettings,
+    );
   });
+}
+
+class _TranslationSheetBody extends StatefulWidget {
+  const _TranslationSheetBody({
+    required this.book,
+    required this.chapterIndex,
+    required this.library,
+    required this.effectiveTargetLang,
+    required this.translator,
+    required this.onNarrationSourceChanged,
+    required this.onOpenSettings,
+  });
+
+  final Book book;
+  final int chapterIndex;
+  final Library library;
+  final String effectiveTargetLang;
+  final TranslationCoordinator? translator;
+  final VoidCallback onNarrationSourceChanged;
+  final VoidCallback onOpenSettings;
+
+  @override
+  State<_TranslationSheetBody> createState() => _TranslationSheetBodyState();
+}
+
+class _TranslationSheetBodyState extends State<_TranslationSheetBody> {
+  bool _running = false;
+  int _done = 0;
+  int _total = 0;
+  String? _error;
+
+  Future<void> _runChapterAction({required bool retranslate}) async {
+    final tr = widget.translator;
+    if (tr == null || _running) return;
+    setState(() {
+      _running = true;
+      _error = null;
+      _done = 0;
+      _total = 0;
+    });
+    try {
+      void progress(int d, int t) {
+        if (mounted) {
+          setState(() {
+            _done = d;
+            _total = t;
+          });
+        }
+      }
+
+      if (retranslate) {
+        await tr.retranslateChapter(
+          widget.book,
+          widget.chapterIndex,
+          targetLang: widget.effectiveTargetLang,
+          onProgress: progress,
+        );
+      } else {
+        await tr.translateChapterAhead(
+          widget.book,
+          widget.chapterIndex,
+          targetLang: widget.effectiveTargetLang,
+          onProgress: progress,
+        );
+      }
+      if (mounted) setState(() => _running = false);
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _running = false;
+          _error = e.toString();
+        });
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final l10n = context.l10n;
+    final langLabel = translationLanguageLabel(l10n, widget.effectiveTargetLang);
+    return ListenableBuilder(
+      listenable: widget.library,
+      builder: (context, _) {
+        final mode = widget.library.bookViewMode(widget.book.id);
+        final source = widget.library.bookNarrationSource(widget.book.id);
+        return Padding(
+          key: const Key('translation-sheet'),
+          padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              sheetTitle(context, l10n.readingMode),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (final entry in [
+                    (ViewMode.original, l10n.viewOriginal, 'view-mode-original'),
+                    (ViewMode.translation, l10n.viewTranslation, 'view-mode-translation'),
+                    (ViewMode.bilingual, l10n.viewBilingual, 'view-mode-bilingual'),
+                  ])
+                    ChoiceChip(
+                      key: Key(entry.$3),
+                      label: Text(entry.$2),
+                      selected: mode == entry.$1,
+                      onSelected: (_) {
+                        widget.library.setBookViewMode(widget.book.id, entry.$1);
+                        widget.onNarrationSourceChanged();
+                      },
+                    ),
+                ],
+              ),
+              const SizedBox(height: 16),
+              Text(l10n.narrationSource, style: theme.textTheme.titleSmall?.copyWith(color: scheme.onSurfaceVariant)),
+              const SizedBox(height: 8),
+              ButtonPair(
+                labels: [l10n.viewTranslation, l10n.viewOriginal],
+                first: _Choice(
+                  key: const Key('narration-source-translation'),
+                  label: l10n.viewTranslation,
+                  selected: source == NarrationSource.translation,
+                  onTap: () {
+                    widget.library.setBookNarrationSource(widget.book.id, NarrationSource.translation);
+                    widget.onNarrationSourceChanged();
+                  },
+                ),
+                second: _Choice(
+                  key: const Key('narration-source-original'),
+                  label: l10n.viewOriginal,
+                  selected: source == NarrationSource.original,
+                  onTap: () {
+                    widget.library.setBookNarrationSource(widget.book.id, NarrationSource.original);
+                    widget.onNarrationSourceChanged();
+                  },
+                ),
+              ),
+              const SizedBox(height: 16),
+              if (_running) ...[
+                LinearProgressIndicator(value: _total > 0 ? (_done / _total).clamp(0.0, 1.0) : null),
+                const SizedBox(height: 6),
+                Text(l10n.translatingProgress, style: theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant)),
+                const SizedBox(height: 8),
+              ],
+              if (_error != null) ...[
+                Text(_error!, style: theme.textTheme.bodySmall?.copyWith(color: scheme.error)),
+                const SizedBox(height: 8),
+              ],
+              ButtonPair(
+                labels: [l10n.translateChapterAhead, l10n.retranslateChapter],
+                first: FilledButton.tonal(
+                  key: const Key('translate-chapter-ahead'),
+                  onPressed: _running || widget.translator == null ? null : () => _runChapterAction(retranslate: false),
+                  child: Text(l10n.translateChapterAhead, textAlign: TextAlign.center),
+                ),
+                second: OutlinedButton(
+                  key: const Key('retranslate-chapter'),
+                  onPressed: _running || widget.translator == null ? null : () => _runChapterAction(retranslate: true),
+                  child: Text(l10n.retranslateChapter, textAlign: TextAlign.center),
+                ),
+              ),
+              const SizedBox(height: 12),
+              ListTile(
+                key: const Key('translation-open-settings'),
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.g_translate_rounded),
+                title: Text(l10n.translationSettingsHint(langLabel)),
+                trailing: Text(l10n.changeInSettings, style: theme.textTheme.labelLarge?.copyWith(color: scheme.primary)),
+                onTap: () {
+                  Navigator.pop(context);
+                  widget.onOpenSettings();
+                },
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// Spoiler-free AI Recap modal sheet ("What happened so far?", Spec 004 FR-6).
+Future<void> showRecapSheet(
+  BuildContext context, {
+  required Book book,
+  required int currentBlock,
+  required String targetLang,
+  required bool preferTranslation,
+  required RecapCoordinator recap,
+  TranslationStore? translationStore,
+}) {
+  return showScrollableSheet<void>(context, (context) {
+    return _RecapSheetBody(
+      book: book,
+      currentBlock: currentBlock,
+      targetLang: targetLang,
+      preferTranslation: preferTranslation,
+      recap: recap,
+      translationStore: translationStore,
+    );
+  });
+}
+
+class _RecapSheetBody extends StatefulWidget {
+  const _RecapSheetBody({
+    required this.book,
+    required this.currentBlock,
+    required this.targetLang,
+    required this.preferTranslation,
+    required this.recap,
+    this.translationStore,
+  });
+
+  final Book book;
+  final int currentBlock;
+  final String targetLang;
+  final bool preferTranslation;
+  final RecapCoordinator recap;
+  final TranslationStore? translationStore;
+
+  @override
+  State<_RecapSheetBody> createState() => _RecapSheetBodyState();
+}
+
+class _RecapSheetBodyState extends State<_RecapSheetBody> {
+  RecapResult? _result;
+  String? _error;
+  bool _loading = true;
+  int _done = 0;
+  int _total = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    setState(() {
+      _loading = true;
+      _error = null;
+      _done = 0;
+      _total = 0;
+    });
+    try {
+      final res = await widget.recap.recapUpTo(
+        widget.book,
+        currentBlock: widget.currentBlock,
+        targetLang: widget.targetLang,
+        preferTranslation: widget.preferTranslation,
+        translationStore: widget.translationStore,
+        onProgress: (d, t) {
+          if (mounted) {
+            setState(() {
+              _done = d;
+              _total = t;
+            });
+          }
+        },
+      );
+      if (mounted) {
+        setState(() {
+          _result = res;
+          _loading = false;
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _error = e.toString();
+          _loading = false;
+        });
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final l10n = context.l10n;
+    return Padding(
+      key: const Key('recap-sheet'),
+      padding: const EdgeInsets.fromLTRB(24, 0, 24, 28),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          sheetTitle(context, l10n.recapTitle),
+          const SizedBox(height: 8),
+          if (_loading) ...[
+            LinearProgressIndicator(value: _total > 0 ? (_done / _total).clamp(0.0, 1.0) : null),
+            const SizedBox(height: 10),
+            Text(
+              _total > 0 ? l10n.recapProgress(_done, _total) : l10n.recapLoading,
+              style: theme.textTheme.bodyMedium?.copyWith(color: scheme.onSurfaceVariant),
+            ),
+          ] else if (_error != null) ...[
+            Text(_error!, style: theme.textTheme.bodyMedium?.copyWith(color: scheme.error)),
+            const SizedBox(height: 12),
+            FilledButton.tonalIcon(
+              key: const Key('recap-retry-btn'),
+              onPressed: _load,
+              icon: const Icon(Icons.refresh_rounded),
+              label: Text(l10n.recapRetry),
+            ),
+          ] else if (_result == null || _result!.isEmpty) ...[
+            Text(l10n.recapEmpty, style: theme.textTheme.bodyMedium?.copyWith(color: scheme.onSurfaceVariant)),
+          ] else ...[
+            if (_result!.knownCharacters.isNotEmpty) ...[
+              Text(l10n.recapCharacters, style: theme.textTheme.titleSmall?.copyWith(color: scheme.primary)),
+              const SizedBox(height: 8),
+              Wrap(
+                key: const Key('recap-characters'),
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  for (final e in _result!.knownCharacters)
+                    Chip(
+                      label: Text(e.target.isNotEmpty ? e.target : e.source),
+                      visualDensity: VisualDensity.compact,
+                    ),
+                ],
+              ),
+              const SizedBox(height: 16),
+            ],
+            for (final sec in _result!.sections) ...[
+              Text(
+                sec.isLivePrefix
+                    ? l10n.recapLiveChapter
+                    : (sec.title.isEmpty ? '${sec.chapterIndex + 1}' : sec.title),
+                style: theme.textTheme.titleSmall?.copyWith(color: scheme.onSurface),
+              ),
+              const SizedBox(height: 4),
+              Text(sec.summary, style: theme.textTheme.bodyMedium?.copyWith(color: scheme.onSurfaceVariant)),
+              const SizedBox(height: 12),
+            ],
+          ],
+        ],
+      ),
+    );
+  }
 }
 
 String _noteNumber(Book book, String noteId) {

@@ -165,6 +165,20 @@ List<(String code, String name)> interfaceLanguages(AppLocalizations l10n) => [
       ('uk', l10n.langUk),
     ];
 
+/// Supported translation target languages: code → native autonym (Spec 004, FR-5).
+List<(String code, String name)> translationLanguages(AppLocalizations l10n) => [
+      ...interfaceLanguages(l10n),
+      ('es', l10n.langEs),
+      ('fr', l10n.langFr),
+      ('it', l10n.langIt),
+      ('pt', l10n.langPt),
+    ];
+
+String translationLanguageLabel(AppLocalizations l10n, String? code) {
+  if (code == null || code.isEmpty) return l10n.sameAsInterface;
+  return translationLanguages(l10n).firstWhere((e) => e.$1 == code, orElse: () => (code, code)).$2;
+}
+
 class BookCover extends StatelessWidget {
   const BookCover({super.key, required this.entry, required this.width, this.radius = 8, this.elevated = true});
 

@@ -61,6 +61,14 @@ class ReaderScreenState extends State<ReaderScreen> {
   int? _selectedBlock;
   double? _sliderDrag;
   NarrationState _lastState = NarrationState.idle;
+  /// The layout holds its key across unchanged rebuilds.
+  StreamSubscription<({String bookId, String targetLang, int chapterIndex})>? _translationSub;
+  Map<int, Block> _translatedBlocks = const {};
+  String _loadedTranslationLang = '';
+  int _translationRevision = 0;
+  bool _translatingVisible = false;
+  String? _translationError;
+  String? _inFlightVisibleKey;
   late ReadingPosition _anchor;
   ReadingPosition? _heldAfterClose;
   double _topInset = 0;
@@ -139,7 +147,88 @@ class ReaderScreenState extends State<ReaderScreen> {
     s.downloads.addListener(_rebuild);
     s.settings.addListener(_rebuild);
     s.library.addListener(_rebuild);
+    _translationSub = s.translator?.onChapterUpdated.listen((e) {
+      if (mounted && e.bookId == book.id && e.targetLang == _effectiveTargetLang()) {
+        unawaited(_loadCachedTranslationsForCurrent());
+      }
+    });
     setImmersive(true);
+  }
+
+  String _effectiveTargetLang() {
+    final code = Localizations.maybeLocaleOf(context)?.languageCode ?? s.settings.language ?? 'en';
+    return s.effectiveTranslationLanguage(code);
+  }
+
+  Future<void> _loadCachedTranslationsForCurrent({bool ensureVisible = false}) async {
+    final tr = s.translator;
+    if (tr == null || !mounted) return;
+    final viewMode = s.library.bookViewMode(book.id);
+    if (viewMode == ViewMode.original) return;
+    final lang = _effectiveTargetLang();
+    final map = <int, Block>{};
+    for (var c = 0; c < book.chapters.length; c++) {
+      final ch = await tr.store.loadChapter(
+        book.id,
+        c,
+        targetLang: lang,
+        parserVersion: book.parserVersion,
+      );
+      if (ch == null) continue;
+      for (final entry in ch.blocks.entries) {
+        final orig = book.blocks[entry.key];
+        map[entry.key] = Block(
+          index: orig.index,
+          kind: orig.kind,
+          text: entry.value.displayText,
+          spans: entry.value.spans,
+          imageId: orig.imageId,
+        );
+      }
+    }
+    if (!mounted) return;
+    setState(() {
+      _loadedTranslationLang = lang;
+      _translatedBlocks = map;
+      _translationRevision++;
+      _translationError = null;
+    });
+    if (ensureVisible) {
+      unawaited(_ensureVisibleWindowTranslated());
+    }
+  }
+
+  Future<void> _ensureVisibleWindowTranslated() async {
+    final tr = s.translator;
+    if (tr == null || !mounted) return;
+    final viewMode = s.library.bookViewMode(book.id);
+    if (viewMode == ViewMode.original) return;
+    final lang = _effectiveTargetLang();
+    final blockIdx = (_layout != null ? _current.firstBlock : _anchor.block).clamp(0, book.blocks.length - 1);
+    final b = book.blocks[blockIdx];
+    final needsTranslation = b.text.trim().isNotEmpty && (b.isSpoken || b.kind == BlockKind.image) &&
+        !(_loadedTranslationLang == lang && _translatedBlocks.containsKey(blockIdx));
+    if (!needsTranslation) return;
+    final flightKey = '$lang::${book.chapterOf(blockIdx)}::$blockIdx';
+    if (_inFlightVisibleKey == flightKey) return;
+    _inFlightVisibleKey = flightKey;
+    if (mounted) {
+      setState(() {
+        _translatingVisible = true;
+        _translationError = null;
+      });
+    }
+    try {
+      await tr.ensureBlockTranslated(book, blockIdx, targetLang: lang);
+      await _loadCachedTranslationsForCurrent();
+    } catch (e) {
+      if (mounted) {
+        setState(() => _translationError = e.toString());
+      }
+    } finally {
+      if (_inFlightVisibleKey == flightKey) _inFlightVisibleKey = null;
+      if (mounted) setState(() => _translatingVisible = false);
+    }
   }
 
   @override
@@ -148,6 +237,8 @@ class ReaderScreenState extends State<ReaderScreen> {
     s.downloads.removeListener(_rebuild);
     s.settings.removeListener(_rebuild);
     s.library.removeListener(_rebuild);
+    unawaited(_translationSub?.cancel() ?? Future<void>.value());
+    s.translator?.cancelBook(book.id);
     // Closing the book ends listening (A§6.6); the controller already writes the position by this time.
     if (narration.bookId == book.id && narration.state != NarrationState.idle) narration.close();
     unawaited(s.flush());
@@ -162,7 +253,13 @@ class ReaderScreenState extends State<ReaderScreen> {
   }
 
   void _rebuild() {
-    if (mounted) setState(() {});
+    if (mounted) {
+      setState(() {});
+      if (s.library.bookViewMode(book.id) != ViewMode.original &&
+          _loadedTranslationLang != _effectiveTargetLang()) {
+        unawaited(_loadCachedTranslationsForCurrent(ensureVisible: true));
+      }
+    }
   }
 
   /// The layer under the finger changed: touches are not accepted for [layerSettleTime]. Called from build (panel
@@ -186,9 +283,17 @@ class ReaderScreenState extends State<ReaderScreen> {
   // --- layout -----------------------------------------------------------------------------------------
 
   void _ensureLayout(PageStyle style, Size column) {
-    final key = (style, column, book.id);
+    final viewMode = s.library.bookViewMode(book.id);
+    final lang = viewMode == ViewMode.original ? '' : _effectiveTargetLang();
+    final rev = viewMode == ViewMode.original ? 0 : _translationRevision;
+    final key = (style, column, book.id, viewMode, lang, rev);
     if (key == _layoutKey) return;
     _layoutKey = key;
+    if (viewMode != ViewMode.original && _loadedTranslationLang != lang) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) unawaited(_loadCachedTranslationsForCurrent(ensureVisible: true));
+      });
+    }
     final at = soundingPosition;
     final follow = _following && at != null && narration.state != NarrationState.idle;
     final closing = _heldAfterClose != null;
@@ -218,8 +323,18 @@ class ReaderScreenState extends State<ReaderScreen> {
     _layout?.pause();
     final metrics = _wantedMetrics;
     final next = ChapterPagination();
-    next.start(book: book, style: metrics.style, column: metrics.column, block: place.block, offset: place.offset,
-        throughBook: true, imageSizes: s.library.imageSizes(book.id));
+    final viewMode = s.library.bookViewMode(book.id);
+    next.start(
+      book: book,
+      style: metrics.style,
+      column: metrics.column,
+      block: place.block,
+      offset: place.offset,
+      throughBook: true,
+      imageSizes: s.library.imageSizes(book.id),
+      translatedBlocks: viewMode == ViewMode.original ? const {} : _translatedBlocks,
+      bilingual: viewMode == ViewMode.bilingual,
+    );
     // Up to the held place — no more than the text of one previous page. The first suitable page
     // is shown at once, without an intermediate display of the page the voice has already left.
     while (completeRetain && retain != null && next.findPage(retain.block, retain.offset) == null && !next.isComplete) {
@@ -607,6 +722,9 @@ class ReaderScreenState extends State<ReaderScreen> {
     });
     _reportShownPage();
     if (!auto && !gesture) _saveScreenPosition();
+    if (s.library.bookViewMode(book.id) != ViewMode.original) {
+      unawaited(_ensureVisibleWindowTranslated());
+    }
   }
 
   /// The user changed the page themselves. With this book's panel open — including in `stopped` — following
@@ -794,10 +912,27 @@ class ReaderScreenState extends State<ReaderScreen> {
       return;
     }
     // A footnote mark outranks the panels: a visible link is opened with the panels open too (review item 12).
+    final viewMode = s.library.bookViewMode(book.id);
     final local = d.localPosition - Offset(_pad.left, _pad.top);
-    final hit = hitTestPage(book: book, page: _current, style: _style, columnWidth: _column.width, p: local);
+    final hit = hitTestPage(
+      book: book,
+      page: _current,
+      style: _style,
+      columnWidth: _column.width,
+      p: local,
+      translatedBlocks: viewMode == ViewMode.original ? const {} : _translatedBlocks,
+    );
     if (hit.noteId != null) {
-      _afterLayer(showNoteSheet(context, book: book, noteId: hit.noteId!, style: _style));
+      _afterLayer(
+        showNoteSheet(
+          context,
+          book: book,
+          noteId: hit.noteId!,
+          style: _style,
+          translator: viewMode == ViewMode.original ? null : s.translator,
+          targetLang: viewMode == ViewMode.original ? null : _effectiveTargetLang(),
+        ),
+      );
       return;
     }
     if (_panels) {
@@ -916,6 +1051,42 @@ class ReaderScreenState extends State<ReaderScreen> {
   Future<void> _changeKey() => _push<void>(SettingsScreen(services: s, focusKey: true));
 
   Future<void> _openVoice() => _push<void>(VoiceScreen(services: s, book: book));
+
+  Future<void> _openTranslationSheet() async {
+    final lang = _effectiveTargetLang();
+    await _afterLayer(
+      showTranslationSheet(
+        context,
+        book: book,
+        chapterIndex: _current.chapter,
+        library: s.library,
+        effectiveTargetLang: lang,
+        translator: s.translator,
+        onNarrationSourceChanged: () {
+          s.narration.restartSession();
+          unawaited(_loadCachedTranslationsForCurrent(ensureVisible: true));
+        },
+        onOpenSettings: () => _push<void>(SettingsScreen(services: s)),
+      ),
+    );
+  }
+
+  Future<void> _openRecapSheet() async {
+    final recap = s.recap;
+    if (recap == null) return;
+    final viewMode = s.library.bookViewMode(book.id);
+    await _afterLayer(
+      showRecapSheet(
+        context,
+        book: book,
+        currentBlock: _current.lastBlock,
+        targetLang: _effectiveTargetLang(),
+        preferTranslation: viewMode != ViewMode.original,
+        recap: recap,
+        translationStore: s.translator?.store,
+      ),
+    );
+  }
 
   // --- building ---------------------------------------------------------------------------------------
 
@@ -1068,6 +1239,9 @@ class ReaderScreenState extends State<ReaderScreen> {
                           colors: colors,
                           imageFor: (id) => s.library.image(book.id, id),
                           highlightBlocks: highlight,
+                          translatedBlocks: s.library.bookViewMode(book.id) == ViewMode.original
+                              ? const {}
+                              : _translatedBlocks,
                         ),
                       ),
                     ),
@@ -1077,6 +1251,53 @@ class ReaderScreenState extends State<ReaderScreen> {
               ),
               ),
             ),
+            if (s.library.bookViewMode(book.id) != ViewMode.original && (_translatingVisible || _translationError != null))
+              Positioned(
+                top: _topInset + 8,
+                left: 16,
+                right: 16,
+                child: Center(
+                  child: Material(
+                    key: const Key('translation-status-pill'),
+                    color: _translationError != null ? scheme.errorContainer : scheme.secondaryContainer,
+                    borderRadius: BorderRadius.circular(20),
+                    elevation: 2,
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(20),
+                      onTap: _translationError != null ? () => unawaited(_ensureVisibleWindowTranslated()) : null,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            if (_translatingVisible)
+                              SizedBox(
+                                width: 14,
+                                height: 14,
+                                child: CircularProgressIndicator(strokeWidth: 2, color: scheme.onSecondaryContainer),
+                              )
+                            else
+                              Icon(Icons.refresh_rounded, size: 16, color: scheme.onErrorContainer),
+                            const SizedBox(width: 8),
+                            Flexible(
+                              child: Text(
+                                _translationError ?? l10n.translatingProgress,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: theme.textTheme.labelMedium?.copyWith(
+                                  color: _translationError != null
+                                      ? scheme.onErrorContainer
+                                      : scheme.onSecondaryContainer,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
             if (!_panels && !playerVisible)
               Positioned(
                 left: 16,
@@ -1106,6 +1327,8 @@ class ReaderScreenState extends State<ReaderScreen> {
                 // J.
                 onBack: () => Navigator.of(context).pop(),
                 onContents: _openContents,
+                onRecap: s.recap == null ? null : _openRecapSheet,
+                onTranslation: s.translator == null ? null : _openTranslationSheet,
                 onAppearance: () => _afterLayer(showTextAppearanceSheet(context, s.settings, s.themePreviews)),
                 onTitleLongPress: s.openDemoStates == null ? null : () => s.openDemoStates!(context),
               ),
@@ -1269,6 +1492,8 @@ class _TopBar extends StatelessWidget {
     required this.onBack,
     required this.onContents,
     required this.onAppearance,
+    this.onRecap,
+    this.onTranslation,
     this.onTitleLongPress,
   });
 
@@ -1278,6 +1503,8 @@ class _TopBar extends StatelessWidget {
   final VoidCallback onBack;
   final VoidCallback onContents;
   final VoidCallback onAppearance;
+  final VoidCallback? onRecap;
+  final VoidCallback? onTranslation;
   final VoidCallback? onTitleLongPress;
 
   @override
@@ -1324,6 +1551,20 @@ class _TopBar extends StatelessWidget {
                   ),
                 ),
               ),
+              if (onRecap != null)
+                IconButton(
+                  key: const Key('reader-recap-btn'),
+                  tooltip: l10n.recapTitle,
+                  icon: const Icon(Icons.auto_stories_rounded),
+                  onPressed: onRecap,
+                ),
+              if (onTranslation != null)
+                IconButton(
+                  key: const Key('reader-translation-btn'),
+                  tooltip: l10n.readingMode,
+                  icon: const Icon(Icons.translate_rounded),
+                  onPressed: onTranslation,
+                ),
               IconButton(tooltip: l10n.contents, icon: const Icon(Icons.toc_rounded), onPressed: onContents),
               IconButton(
                   tooltip: l10n.textAppearance, icon: const Icon(Icons.text_fields_rounded), onPressed: onAppearance),

@@ -1,4 +1,12 @@
+import 'dart:async';
+
 import '../book/model.dart';
+import '../library/library.dart';
+import '../library/settings.dart';
+import '../translation/coordinator.dart';
+import '../translation/engine.dart';
+import '../translation/store.dart';
+import '../translation/windows.dart';
 import '../tts/engine.dart';
 import '../tts/segments.dart';
 import '../tts/voices.dart';
@@ -20,6 +28,8 @@ class FileChapterDownloads extends ChapterDownloads {
     required this.tariffs,
     required this.bookFor,
     required this.screenAwake,
+    this.translator,
+    this.translationLanguage,
     this.maxActiveRetryTime = defaultChapterDownloadRetryBudget,
     this.maxConsecutiveFailures = defaultChapterDownloadMaxConsecutiveFailures,
     this.maxSingleAttemptCharge = defaultChapterDownloadMaxAttemptCharge,
@@ -27,31 +37,90 @@ class FileChapterDownloads extends ChapterDownloads {
     queue.settings.addListener(profileChanged);
     queue.library.addListener(profileChanged);
     queue.audio.addListener(_refresh);
+    _chapterSub = translator?.onChapterUpdated.listen((e) {
+      _cachedChapters.remove('${e.bookId}::${e.targetLang}::${e.chapterIndex}');
+      if (_task != null && _task!.bookId == e.bookId && _task!.chapter == e.chapterIndex) {
+        unawaited(_prepareAndRefresh());
+      } else {
+        notifyListeners();
+      }
+    });
   }
 
   final SynthesisQueue queue;
   final Tariffs tariffs;
   final Book Function(String bookId) bookFor;
   final ScreenAwakePort screenAwake;
+  final TranslationCoordinator? translator;
+  final String Function()? translationLanguage;
   final Duration maxActiveRetryTime;
   final int maxConsecutiveFailures;
   final Duration maxSingleAttemptCharge;
+  StreamSubscription<({String bookId, String targetLang, int chapterIndex})>? _chapterSub;
+  final Map<String, ChapterTranslation> _cachedChapters = {};
   ChapterDownloadTask? _task;
   Book? _book;
   SynthesisTask? _consumer;
   bool _foreground = true, _awake = false, _disposed = false;
+  bool _translating = false;
+  int _taskGeneration = 0;
   int _consecutiveFailures = 0, _lastReadyChars = 0;
   Duration _activeRetryTime = Duration.zero;
 
   @override
   ChapterDownloadTask? get task => _task;
 
+  String _resolvedLang(Book book) => resolveTranslationLanguage(
+    translationLanguage?.call() ?? queue.settings.translationLanguage,
+    queue.settings.language ?? book.language,
+  );
+
   @override
-  VoiceProfile profileFor(String bookId) => bookVoiceProfile(bookFor(bookId), queue.library, queue.settings);
+  VoiceProfile profileFor(String bookId) {
+    final book = bookFor(bookId);
+    return bookVoiceProfile(
+      book,
+      queue.library,
+      queue.settings,
+      translationLanguage: _resolvedLang(book),
+    );
+  }
+
+  String _cacheKey(String bookId, String lang, int chapter) => '$bookId::$lang::$chapter';
 
   List<SpeechSegment> _segments(Book book, int chapter) {
     final ch = book.chapters[chapter];
+    if (queue.library.bookNarrationSource(book.id) == NarrationSource.translation && translator != null) {
+      final cached = _cachedChapters[_cacheKey(book.id, _resolvedLang(book), chapter)];
+      if (cached == null) return const [];
+      final blocks = <Block>[
+        for (var i = ch.firstBlock; i < ch.endBlock; i++)
+          if (!isTranslatableBlock(book.blocks[i]))
+            book.blocks[i]
+          else if (cached.blocks.containsKey(i))
+            Block(
+              index: book.blocks[i].index,
+              kind: book.blocks[i].kind,
+              text: cached.blocks[i]!.speechText,
+              imageId: book.blocks[i].imageId,
+            ),
+      ];
+      return chapterSegments(blocks);
+    }
     return chapterSegments(book.blocks.sublist(ch.firstBlock, ch.endBlock));
+  }
+
+  bool _chapterReadyInTranslation(Book book, int chapter) {
+    if (queue.library.bookNarrationSource(book.id) != NarrationSource.translation || translator == null) {
+      return true;
+    }
+    final cached = _cachedChapters[_cacheKey(book.id, _resolvedLang(book), chapter)];
+    if (cached == null) return false;
+    final ch = book.chapters[chapter];
+    for (var i = ch.firstBlock; i < ch.endBlock; i++) {
+      if (isTranslatableBlock(book.blocks[i]) && !cached.blocks.containsKey(i)) return false;
+    }
+    return true;
   }
 
   SegmentReadiness _readiness(
@@ -69,10 +138,11 @@ class FileChapterDownloads extends ChapterDownloads {
   );
 
   @override
-  bool isVoiced(String bookId, int chapter, VoiceProfile profile) => _segments(
-    bookFor(bookId),
-    chapter,
-  ).every((s) => _readiness(s, bookId, profile).ready);
+  bool isVoiced(String bookId, int chapter, VoiceProfile profile) {
+    final book = bookFor(bookId);
+    if (!_chapterReadyInTranslation(book, chapter)) return false;
+    return _segments(book, chapter).every((s) => _readiness(s, bookId, profile).ready);
+  }
 
   List<SynthesisUnit> _missing(Book book, int chapter, VoiceProfile profile) {
     final unique = <String, SynthesisUnit>{};
@@ -94,6 +164,17 @@ class FileChapterDownloads extends ChapterDownloads {
 
   @override
   DownloadEstimate estimate(Book book, int chapter, VoiceProfile profile) {
+    if (queue.library.bookNarrationSource(book.id) == NarrationSource.translation &&
+        !_chapterReadyInTranslation(book, chapter)) {
+      final ch = book.chapters[chapter];
+      final sourceSegments = chapterSegments(book.blocks.sublist(ch.firstBlock, ch.endBlock));
+      final chars = sourceSegments.fold<int>(0, (sum, s) => sum + s.text.length);
+      final seconds = chars * secondsPerChar;
+      return DownloadEstimate(
+        seconds,
+        seconds / 3600 * tariffs.dollarsPerHour(TtsModel.byId(profile.model)),
+      );
+    }
     final chars = _missing(
       book,
       chapter,
@@ -109,19 +190,60 @@ class FileChapterDownloads extends ChapterDownloads {
   @override
   void start(Book book, int chapter, VoiceProfile profile) {
     _detach();
+    _taskGeneration++;
+    _translating = false;
     _consecutiveFailures = 0;
     _activeRetryTime = Duration.zero;
     _lastReadyChars = 0;
     _book = book;
+    final ch = book.chapters[chapter];
+    final baseSegments = _chapterReadyInTranslation(book, chapter)
+        ? _segments(book, chapter)
+        : chapterSegments(book.blocks.sublist(ch.firstBlock, ch.endBlock));
     _task = ChapterDownloadTask(
       bookId: book.id,
       chapter: chapter,
       profile: profile,
       totalSeconds:
-          _segments(book, chapter).fold(0, (sum, s) => sum + s.text.length) *
+          baseSegments.fold(0, (sum, s) => sum + s.text.length) *
           secondsPerChar,
     );
+    if (queue.library.bookNarrationSource(book.id) == NarrationSource.translation &&
+        translator != null &&
+        !_chapterReadyInTranslation(book, chapter)) {
+      unawaited(_prepareAndRefresh());
+      notifyListeners();
+      return;
+    }
     _refresh();
+  }
+
+  Future<void> _prepareAndRefresh() async {
+    final t = _task;
+    final book = _book;
+    final tr = translator;
+    if (t == null || book == null || tr == null || _disposed) return;
+    final gen = _taskGeneration;
+    final lang = _resolvedLang(book);
+    _translating = true;
+    _setAwake(true);
+    try {
+      final cached = await tr.translateChapterAhead(book, t.chapter, targetLang: lang);
+      if (_disposed || gen != _taskGeneration || _task == null) return;
+      _cachedChapters[_cacheKey(book.id, lang, t.chapter)] = cached;
+      _translating = false;
+      _refresh();
+    } on TranslationError catch (e) {
+      if (_disposed || gen != _taskGeneration || _task == null) return;
+      _translating = false;
+      if (e.reason == TranslationErrorReason.cancelled) return;
+      _failed(TtsError(e.message, reason: switch (e.reason) {
+        TranslationErrorReason.paymentRequired => TtsErrorReason.paymentRequired,
+        TranslationErrorReason.modelNotFound => TtsErrorReason.modelNotFound,
+        TranslationErrorReason.invalidKey => TtsErrorReason.invalidKey,
+        _ => TtsErrorReason.other,
+      }, model: t.profile.model));
+    }
   }
 
   bool _onTemporaryError(
@@ -166,6 +288,10 @@ class FileChapterDownloads extends ChapterDownloads {
     final t = _task;
     final book = _book;
     if (t == null || book == null) {
+      notifyListeners();
+      return;
+    }
+    if (_translating || !_chapterReadyInTranslation(book, t.chapter)) {
       notifyListeners();
       return;
     }
@@ -250,6 +376,12 @@ class FileChapterDownloads extends ChapterDownloads {
 
   @override
   void stop() {
+    final prevBook = _book;
+    _taskGeneration++;
+    _translating = false;
+    if (prevBook != null && queue.library.bookNarrationSource(prevBook.id) == NarrationSource.translation) {
+      translator?.cancelBook(prevBook.id);
+    }
     _detach();
     _task = null;
     _book = null;
@@ -258,6 +390,11 @@ class FileChapterDownloads extends ChapterDownloads {
 
   @override
   void forget({String? bookId}) {
+    if (bookId == null) {
+      _cachedChapters.clear();
+    } else {
+      _cachedChapters.removeWhere((k, _) => k.startsWith('$bookId::'));
+    }
     if (bookId == null || _task?.bookId == bookId) stop();
   }
 
@@ -265,6 +402,7 @@ class FileChapterDownloads extends ChapterDownloads {
   void dispose() {
     if (_disposed) return;
     _disposed = true;
+    unawaited(_chapterSub?.cancel() ?? Future<void>.value());
     queue.settings.removeListener(profileChanged);
     queue.library.removeListener(profileChanged);
     queue.audio.removeListener(_refresh);

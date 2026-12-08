@@ -961,6 +961,144 @@ abstract class AppLocalizations {
   /// In ru, this message translates to:
   /// **'разговорный'**
   String get voiceCharConversational;
+
+  /// No description provided for @translationLanguage.
+  ///
+  /// In ru, this message translates to:
+  /// **'Язык перевода'**
+  String get translationLanguage;
+
+  /// No description provided for @sameAsInterface.
+  ///
+  /// In ru, this message translates to:
+  /// **'Как интерфейс'**
+  String get sameAsInterface;
+
+  /// No description provided for @readingMode.
+  ///
+  /// In ru, this message translates to:
+  /// **'Текст на экране'**
+  String get readingMode;
+
+  /// No description provided for @viewOriginal.
+  ///
+  /// In ru, this message translates to:
+  /// **'Оригинал'**
+  String get viewOriginal;
+
+  /// No description provided for @viewTranslation.
+  ///
+  /// In ru, this message translates to:
+  /// **'Перевод'**
+  String get viewTranslation;
+
+  /// No description provided for @viewBilingual.
+  ///
+  /// In ru, this message translates to:
+  /// **'Двуязычный'**
+  String get viewBilingual;
+
+  /// No description provided for @narrationSource.
+  ///
+  /// In ru, this message translates to:
+  /// **'Язык озвучки'**
+  String get narrationSource;
+
+  /// No description provided for @translateChapterAhead.
+  ///
+  /// In ru, this message translates to:
+  /// **'Перевести всю главу'**
+  String get translateChapterAhead;
+
+  /// No description provided for @retranslateChapter.
+  ///
+  /// In ru, this message translates to:
+  /// **'Перевести главу заново'**
+  String get retranslateChapter;
+
+  /// No description provided for @translatingProgress.
+  ///
+  /// In ru, this message translates to:
+  /// **'Перевожу…'**
+  String get translatingProgress;
+
+  /// No description provided for @translationSettingsHint.
+  ///
+  /// In ru, this message translates to:
+  /// **'Целевой язык: {lang}'**
+  String translationSettingsHint(String lang);
+
+  /// No description provided for @changeInSettings.
+  ///
+  /// In ru, this message translates to:
+  /// **'В настройках'**
+  String get changeInSettings;
+
+  /// No description provided for @recapTitle.
+  ///
+  /// In ru, this message translates to:
+  /// **'Что было раньше?'**
+  String get recapTitle;
+
+  /// No description provided for @recapLoading.
+  ///
+  /// In ru, this message translates to:
+  /// **'Собираю пересказ без спойлеров…'**
+  String get recapLoading;
+
+  /// No description provided for @recapEmpty.
+  ///
+  /// In ru, this message translates to:
+  /// **'Пока нечего пересказывать — прочитайте немного вперёд.'**
+  String get recapEmpty;
+
+  /// No description provided for @recapCharacters.
+  ///
+  /// In ru, this message translates to:
+  /// **'Персонажи и места'**
+  String get recapCharacters;
+
+  /// No description provided for @recapLiveChapter.
+  ///
+  /// In ru, this message translates to:
+  /// **'Текущая глава (до места чтения)'**
+  String get recapLiveChapter;
+
+  /// No description provided for @recapRetry.
+  ///
+  /// In ru, this message translates to:
+  /// **'Повторить'**
+  String get recapRetry;
+
+  /// No description provided for @recapProgress.
+  ///
+  /// In ru, this message translates to:
+  /// **'Обработано разделов: {done} из {total}'**
+  String recapProgress(int done, int total);
+
+  /// No description provided for @langEs.
+  ///
+  /// In ru, this message translates to:
+  /// **'Español'**
+  String get langEs;
+
+  /// No description provided for @langFr.
+  ///
+  /// In ru, this message translates to:
+  /// **'Français'**
+  String get langFr;
+
+  /// No description provided for @langIt.
+  ///
+  /// In ru, this message translates to:
+  /// **'Italiano'**
+  String get langIt;
+
+  /// No description provided for @langPt.
+  ///
+  /// In ru, this message translates to:
+  /// **'Português'**
+  String get langPt;
 }
 
 class _AppLocalizationsDelegate

@@ -4,7 +4,7 @@ import 'package:audiobook_reader/book/model.dart';
 import 'package:audiobook_reader/translation/coordinator.dart';
 import 'package:audiobook_reader/translation/engine.dart';
 import 'package:audiobook_reader/translation/fake_engine.dart';
-import 'package:audiobook_reader/translation/store.dart';
+import 'package:audiobook_reader/translation/file_store.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 Book _sampleBook() {

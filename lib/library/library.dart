@@ -6,6 +6,10 @@ import 'usage.dart';
 
 export 'usage.dart';
 
+enum ViewMode { original, translation, bilingual }
+
+enum NarrationSource { original, translation }
+
 /// Reading position (A§5): block, offset in it, number of characters before the block.
 @immutable
 class ReadingPosition {
@@ -183,6 +187,18 @@ abstract class Library extends ChangeNotifier {
   String? bookVoice(String bookId);
 
   void setBookVoice(String bookId, String? voice);
+
+  /// Visual reading mode per book (Spec 004, FR-5).
+  ViewMode bookViewMode(String bookId) => ViewMode.original;
+
+  void setBookViewMode(String bookId, ViewMode mode) {}
+
+  /// Effective narration audio source per book (Spec 004, FR-5).
+  /// Defaults to `translation` when viewing `translation`/`bilingual`, or `original` otherwise, unless overridden.
+  NarrationSource bookNarrationSource(String bookId) =>
+      bookViewMode(bookId) == ViewMode.original ? NarrationSource.original : NarrationSource.translation;
+
+  void setBookNarrationSource(String bookId, NarrationSource? source) {}
 
   Future<void> deleteBook(String bookId);
 

@@ -20,11 +20,14 @@ class SynthesisRequest {
     this.bookId,
     this.generation,
     this.bookGeneration,
+    this.narrationSource,
+    this.sessionGeneration,
   );
   final String text, fingerprint;
   final VoiceProfile profile;
   final String? bookId;
-  final int generation, bookGeneration;
+  final int generation, bookGeneration, sessionGeneration;
+  final NarrationSource narrationSource;
 }
 
 /// The consumer sets an ordered remainder of work and does not start network calls.
@@ -123,6 +126,8 @@ class SynthesisQueue {
     String text,
     VoiceProfile profile, {
     String? bookId,
+    NarrationSource narrationSource = NarrationSource.original,
+    int sessionGeneration = 0,
   }) => SynthesisRequest._(
     text,
     profile,
@@ -130,6 +135,8 @@ class SynthesisQueue {
     bookId,
     _generation,
     _bookGenerations[bookId] ?? 0,
+    narrationSource,
+    sessionGeneration,
   );
 
   SynthesisTask task({

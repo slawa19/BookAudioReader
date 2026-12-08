@@ -14,6 +14,10 @@ import '../screens/common.dart';
 import '../screens/l10n/app_localizations.dart';
 import '../screens/services.dart';
 import '../screens/shelf_screen.dart';
+import '../translation/coordinator.dart';
+import '../translation/fake_engine.dart';
+import '../translation/recap.dart';
+import '../translation/store.dart';
 import '../tts/voices.dart';
 import 'assembly.dart';
 import 'prototype/add_book.dart';
@@ -45,6 +49,8 @@ class Prototype extends AppAssembly {
     required this.sampler,
     required this.audio,
     required this.tariffs,
+    required this.translator,
+    required this.recap,
   });
 
   final FakeLibrary library;
@@ -55,6 +61,8 @@ class Prototype extends AppAssembly {
   final FakeVoiceSampler sampler;
   final FakeAudioStore audio;
   final Tariffs tariffs;
+  final TranslationCoordinator translator;
+  final RecapCoordinator recap;
   @override
   late final AppServices services;
 
@@ -81,6 +89,15 @@ class Prototype extends AppAssembly {
     // The book's own voice changed — the "Download chapter" task of the previous profile is stopped (FR-D2).
     library.addListener(downloads.profileChanged);
     final sampler = FakeVoiceSampler(audio: audio);
+    final translationStore = MemoryTranslationStore();
+    final translator = TranslationCoordinator(
+      engine: FakeTranslationEngine(),
+      store: translationStore,
+    );
+    final recap = RecapCoordinator(
+      engine: FakeRecapEngine(),
+      store: MemoryRecapStore(),
+    );
     final p = Prototype._(
       library: library,
       settings: settings,
@@ -97,6 +114,8 @@ class Prototype extends AppAssembly {
       sampler: sampler,
       audio: audio,
       tariffs: tariffs,
+      translator: translator,
+      recap: recap,
     );
     p.services = AppServices(
       library: library,
@@ -106,6 +125,15 @@ class Prototype extends AppAssembly {
       sampler: sampler,
       audio: audio,
       tariffs: tariffs,
+      translator: translator,
+      recap: recap,
+      translationLanguage: () {
+        final iface = resolveLocale(
+          settings.language == null ? WidgetsBinding.instance.platformDispatcher.locales : [Locale(settings.language!)],
+          supportedLocales,
+        ).languageCode;
+        return resolveTranslationLanguage(settings.translationLanguage, iface);
+      },
       addBook: (context) => showDemoFilePicker(context, p),
       openUrl: (context, url) =>
           ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(context.l10n.linkStub(url)))),

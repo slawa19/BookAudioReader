@@ -15,8 +15,13 @@ class PageStyle {
       : fontSize = textScaler.scale(fontSize),
         lineHeight = textScaler.scale(fontSize) * lineHeight / fontSize;
 
+  const PageStyle._(this.fontSize, this.lineHeight);
+
   final double fontSize;
   final double lineHeight;
+
+  /// Compact secondary style for the paired source paragraph in Bilingual mode (Spec 004, FR-5).
+  PageStyle get secondary => PageStyle._(fontSize * 0.88, lineHeight * 0.88);
 
   /// First-line indent (NOTES: 24 at font size 16).
   double get indent => fontSize * 1.5;

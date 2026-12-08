@@ -63,6 +63,8 @@ class FakeLibrary extends Library {
   final List<AddJob> _jobs = [];
   final Map<String, ReadingPosition> _positions = {};
   final Map<String, String?> _bookVoices = {};
+  final Map<String, ViewMode> _viewModes = {};
+  final Map<String, NarrationSource?> _narrationSources = {};
   final Map<String, Book> _books = {};
 
   /// "Empty shelf" for display (prototype only).
@@ -200,12 +202,34 @@ class FakeLibrary extends Library {
   }
 
   @override
+  ViewMode bookViewMode(String bookId) => _viewModes[bookId] ?? ViewMode.original;
+
+  @override
+  void setBookViewMode(String bookId, ViewMode mode) {
+    _viewModes[bookId] = mode;
+    notifyListeners();
+  }
+
+  @override
+  NarrationSource bookNarrationSource(String bookId) =>
+      _narrationSources[bookId] ??
+      (bookViewMode(bookId) == ViewMode.original ? NarrationSource.original : NarrationSource.translation);
+
+  @override
+  void setBookNarrationSource(String bookId, NarrationSource? source) {
+    _narrationSources[bookId] = source;
+    notifyListeners();
+  }
+
+  @override
   Future<void> deleteBook(String bookId) async {
     _entries.removeWhere((e) => e.id == bookId);
     _positions.remove(bookId);
     _listening.remove(bookId);
     _finished.remove(bookId);
     _bookVoices.remove(bookId);
+    _viewModes.remove(bookId);
+    _narrationSources.remove(bookId);
     notifyListeners();
   }
 

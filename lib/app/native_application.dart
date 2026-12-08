@@ -35,6 +35,12 @@ import '../screens/common.dart';
 import '../screens/l10n/app_localizations.dart';
 import '../screens/reader_screen.dart';
 import '../screens/services.dart';
+import '../translation/coordinator.dart';
+import '../translation/engine.dart';
+import '../translation/fake_engine.dart';
+import '../translation/file_recap_store.dart';
+import '../translation/file_store.dart';
+import '../translation/recap.dart';
 import '../tts/voices.dart';
 import '../tts/engine.dart';
 import '../tts/fake_engine.dart';
@@ -64,6 +70,8 @@ class NativeApplication extends AppAssembly {
   int _opening = 0;
   late final SynthesisQueue queue;
   late final FileChapterDownloads downloads;
+  late final TranslationCoordinator translator;
+  late final RecapCoordinator recap;
   late final ScreenAwakePort _screenAwake;
   late final NotificationPrompt _notificationPrompt;
   late final PlayerPort player, samplePlayer;
@@ -144,14 +152,42 @@ class NativeApplication extends AppAssembly {
     final audio = FileAudioStore(library.root, encoder: encoder ?? const AndroidAudioEncoder());
     final tariffs = Tariffs(today: clock ?? DateTime.now);
     final TtsEngine synthesis;
+    final TranslationEngine translationEngine;
+    final RecapEngine recapEngine;
     if (engine != null) {
       synthesis = engine;
+      translationEngine = FakeTranslationEngine();
+      recapEngine = FakeRecapEngine();
     } else if (fakeTts) {
       synthesis = FakeTtsEngine(delay: const Duration(seconds: 2));
+      translationEngine = FakeTranslationEngine();
+      recapEngine = FakeRecapEngine();
     } else {
-      _transport = http.Client();
-      synthesis = CurrentKeyEngine(settings, _transport!);
+      final client = _transport = http.Client();
+      synthesis = CurrentKeyEngine(settings, client);
+      translationEngine = CurrentKeyTranslationEngine(settings, client);
+      recapEngine = CurrentKeyRecapEngine(settings, client);
     }
+    translator = TranslationCoordinator(
+      engine: translationEngine,
+      store: FileTranslationStore(library.root),
+      redactSecret: (msg) {
+        final key = settings.apiKey ?? '';
+        return key.isEmpty ? msg : msg.replaceAll(key, '[REDACTED]');
+      },
+    );
+    recap = RecapCoordinator(
+      engine: recapEngine,
+      store: FileRecapStore(library.root),
+    );
+    String currentTargetLang() {
+      final iface = resolveLocale(
+        settings.language == null ? WidgetsBinding.instance.platformDispatcher.locales : [Locale(settings.language!)],
+        supportedLocales,
+      ).languageCode;
+      return resolveTranslationLanguage(settings.translationLanguage, iface);
+    }
+
     queue = SynthesisQueue(engine: synthesis, audio: audio, library: library, settings: settings, clock: playbackClock);
     _screenAwake = screenAwake ?? NativeScreenAwake((error) => library.recordFileFailure('screen_awake', error));
     downloads = FileChapterDownloads(
@@ -159,6 +195,8 @@ class NativeApplication extends AppAssembly {
       tariffs: tariffs,
       bookFor: (id) => library.cachedBook(id) ?? (throw StateError('Book is not open: $id')),
       screenAwake: _screenAwake,
+      translator: translator,
+      translationLanguage: currentTargetLang,
     );
     this.player = player ?? JustAudioPlayer(beforePlay: () async => await _focus?.activateNarration() ?? false);
     this.samplePlayer =
@@ -172,6 +210,9 @@ class NativeApplication extends AppAssembly {
       settings: settings,
       clock: playbackClock,
       downloads: downloads,
+      translator: translator,
+      recap: recap,
+      translationLanguage: currentTargetLang,
     );
     media = NarrationMediaHandler(
       controller: narration,
@@ -200,6 +241,9 @@ class NativeApplication extends AppAssembly {
       openUrl: (context, url) => unawaited(_openUrl(context, url)),
       spentByMonth: () => spentByMonth(library, (clock ?? DateTime.now)()),
       fakeTts: fakeTts,
+      translator: translator,
+      recap: recap,
+      translationLanguage: currentTargetLang,
       themePreviews: {
         for (final c in ThemeChoice.values)
           c: (
@@ -289,6 +333,7 @@ class NativeApplication extends AppAssembly {
     services.narration.dispose();
     services.sampler.dispose();
     services.downloads.dispose();
+    translator.dispose();
     if (_screenAwake case final NativeScreenAwake native) await native.flush();
     queue.dispose();
     queue.invalidateAll();

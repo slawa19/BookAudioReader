@@ -4,6 +4,11 @@ import 'dart:math' as math;
 import '../book/model.dart';
 import '../library/library.dart';
 import '../library/settings.dart';
+import '../translation/coordinator.dart';
+import '../translation/engine.dart';
+import '../translation/recap.dart';
+import '../translation/store.dart';
+import '../translation/windows.dart';
 import '../tts/engine.dart';
 import '../tts/segments.dart';
 import '../tts/voices.dart';
@@ -42,6 +47,9 @@ class FileNarrationController extends NarrationController {
     required this.sampler,
     this.downloads,
     this.clock = const SystemPlaybackClock(),
+    this.translator,
+    this.recap,
+    this.translationLanguage,
   }) {
     _subscription = player.events.listen(_event);
     player.setSpeed(settings.speed);
@@ -53,12 +61,20 @@ class FileNarrationController extends NarrationController {
   final VoiceSampler sampler;
   final ChapterDownloads? downloads;
   final PlaybackClock clock;
+  final TranslationCoordinator? translator;
+  final RecapCoordinator? recap;
+  final String Function()? translationLanguage;
   late final StreamSubscription<PlayerEvent> _subscription;
   NarrationState _state = NarrationState.idle;
   StopReason? _reason;
   NarrationError? _error;
   Book? _book;
   VoiceProfile? _profile;
+  NarrationSource _narrationSource = NarrationSource.original;
+  String _targetLang = '';
+  int? _pendingTranslationBlock;
+  Future<void>? _translationInFlight;
+  bool _translationExhausted = false;
   ReadingPosition? _start, _position;
   SleepTimer? _sleep;
   Timer? _sleepAlarm;
@@ -130,7 +146,20 @@ class FileNarrationController extends NarrationController {
     super.notifyListeners();
   }
 
-  VoiceProfile profileFor(Book book) => bookVoiceProfile(book, library, settings);
+  String _resolvedTargetLang(Book book) {
+    final override = translationLanguage?.call();
+    if (override != null && override.isNotEmpty) return override;
+    final global = settings.translationLanguage;
+    if (global != null && global.isNotEmpty) return global;
+    return settings.language ?? book.language;
+  }
+
+  VoiceProfile profileFor(Book book) => bookVoiceProfile(
+    book,
+    library,
+    settings,
+    translationLanguage: _resolvedTargetLang(book),
+  );
 
   void _command() {
     _commands++;
@@ -160,7 +189,12 @@ class FileNarrationController extends NarrationController {
     player.clear(++_playerGeneration);
     player.setSpeed(speed);
     _book = book;
+    _narrationSource = library.bookNarrationSource(book.id);
+    _targetLang = _resolvedTargetLang(book);
     _profile = profileFor(book);
+    _pendingTranslationBlock = null;
+    _translationInFlight = null;
+    _translationExhausted = false;
     _failure = null;
     _error = null;
     _reason = null;
@@ -175,6 +209,26 @@ class FileNarrationController extends NarrationController {
     _units = [];
     _nextSegment = 0;
     _nextChapter = book.chapterOf(at.block);
+    if (_narrationSource == NarrationSource.translation && translator != null) {
+      final spoken = spokenBlockFrom(book, at.block, forward: true) ?? at.block;
+      _pendingTranslationBlock = spoken;
+      _start = _position = ReadingPosition(spoken, 0);
+      _state = intent ? NarrationState.preparing : NarrationState.paused;
+      _save(listening: true);
+      final session = _session;
+      _task = queue.task(
+        canStart: _canStart,
+        changed: () {
+          if (session == _session) _refresh();
+        },
+        failed: (e) {
+          if (session == _session) _fatal(e);
+        },
+      );
+      notifyListeners();
+      _refresh();
+      return;
+    }
     _loadChapter(at: at);
     _ensureUnits();
     _start = _position = _segments.isEmpty
@@ -193,6 +247,109 @@ class FileNarrationController extends NarrationController {
       },
     );
     notifyListeners();
+    _refresh();
+  }
+
+  Future<void> _ensureTranslationSlice() async {
+    if (_translationInFlight != null) return _translationInFlight;
+    final book = _book;
+    final trCoord = translator;
+    final targetBlock = _pendingTranslationBlock;
+    if (book == null || trCoord == null || targetBlock == null || _translationExhausted) return;
+    final session = _session;
+    final lang = _targetLang;
+
+    final future = () async {
+      var cursor = targetBlock;
+      while (cursor < book.blocks.length) {
+        final c = book.chapterOf(cursor);
+        final ch = book.chapters[c];
+        ChapterTranslation? cached = await trCoord.store.loadChapter(
+          book.id,
+          c,
+          targetLang: lang,
+          parserVersion: book.parserVersion,
+        );
+        if (_disposed || session != _session || !isActive) return;
+
+        // Check if first translatable block from cursor onward in this chapter needs translation.
+        var firstMissing = -1;
+        for (var i = cursor; i < ch.endBlock; i++) {
+          final b = book.blocks[i];
+          if (!isTranslatableBlock(b)) continue;
+          if (!(cached?.blocks.containsKey(i) ?? false)) {
+            firstMissing = i;
+            break;
+          }
+        }
+        if (firstMissing >= 0 && firstMissing == cursor) {
+          cached = await trCoord.ensureBlockTranslated(book, firstMissing, targetLang: lang);
+          if (_disposed || session != _session || !isActive) return;
+        }
+
+        final sliceBlocks = <Block>[];
+        var nextPending = ch.endBlock;
+        for (var i = cursor; i < ch.endBlock; i++) {
+          final orig = book.blocks[i];
+          if (!isTranslatableBlock(orig)) {
+            sliceBlocks.add(orig);
+            continue;
+          }
+          final translated = cached?.blocks[i];
+          if (translated == null) {
+            nextPending = i;
+            break;
+          }
+          // Spoken synthesis text uses cleaned TranslatedBlock.speechText preserving Block.index 1:1 (D3, FR-4).
+          sliceBlocks.add(Block(index: orig.index, kind: orig.kind, text: translated.speechText, imageId: orig.imageId));
+        }
+
+        final newSegments = chapterSegments(sliceBlocks);
+        for (final s in newSegments) {
+          _segments.add(_Segment(s, c));
+        }
+        if (nextPending < ch.endBlock) {
+          _pendingTranslationBlock = nextPending;
+          _nextChapter = c;
+          return;
+        }
+        // Finished this chapter cleanly; advance to next chapter if any.
+        cursor = ch.endBlock;
+        _nextChapter = c + 1;
+        _pendingTranslationBlock = cursor < book.blocks.length ? cursor : null;
+        if (newSegments.isNotEmpty) return;
+      }
+      _pendingTranslationBlock = null;
+      _translationExhausted = true;
+    }();
+
+    _translationInFlight = future.whenComplete(() {
+      _translationInFlight = null;
+    });
+    try {
+      await _translationInFlight;
+    } on TranslationError catch (e) {
+      if (!_disposed && session == _session && e.reason != TranslationErrorReason.cancelled) {
+        _fatalTranslation(e);
+      }
+    }
+  }
+
+  void _fatalTranslation(TranslationError e) {
+    _failure = TtsError(
+      e.message,
+      reason: switch (e.reason) {
+        TranslationErrorReason.paymentRequired => TtsErrorReason.paymentRequired,
+        TranslationErrorReason.modelNotFound => TtsErrorReason.modelNotFound,
+        TranslationErrorReason.invalidKey => TtsErrorReason.invalidKey,
+        _ => TtsErrorReason.other,
+      },
+      model: _profile?.model,
+    );
+    if (_state == NarrationState.paused) {
+      _stopError();
+      return;
+    }
     _refresh();
   }
 
@@ -247,7 +404,10 @@ class FileNarrationController extends NarrationController {
       ahead += _seconds(_units[i]);
     }
     while (ahead < _target || _units.length <= _cursor) {
-      if (_nextSegment >= _segments.length && !_loadChapter()) break;
+      if (_nextSegment >= _segments.length) {
+        if (_narrationSource == NarrationSource.translation && translator != null) break;
+        if (!_loadChapter()) break;
+      }
       final i = _nextSegment++;
       final ready = segmentReadiness(
         _segments[i].speech,
@@ -263,7 +423,13 @@ class FileNarrationController extends NarrationController {
           _Unit(
             u.segment,
             i,
-            queue.request(u.text, _profile!, bookId: bookId),
+            queue.request(
+              u.text,
+              _profile!,
+              bookId: bookId,
+              narrationSource: _narrationSource,
+              sessionGeneration: _session,
+            ),
           ),
         );
         ahead += _seconds(_units.last);
@@ -367,13 +533,16 @@ class FileNarrationController extends NarrationController {
   void previous() => _step(false);
   @override
   void restartSession() {
-    if (!isActive ||
-        _book == null ||
-        _start == null ||
-        profileFor(_book!) == _profile) {
+    if (!isActive || _book == null || _start == null) return;
+    final nextProfile = profileFor(_book!);
+    final nextSource = library.bookNarrationSource(_book!.id);
+    final nextLang = _resolvedTargetLang(_book!);
+    if (nextProfile == _profile && nextSource == _narrationSource && nextLang == _targetLang) {
       return;
     }
-    _begin(_book!, _start!, _intent);
+    queue.invalidateBook(_book!.id);
+    translator?.cancelBook(_book!.id);
+    _begin(_book!, ReadingPosition(_start!.block, 0), _intent);
   }
 
   int get _boundary {
@@ -400,6 +569,15 @@ class FileNarrationController extends NarrationController {
       while (_again && !_disposed && isActive) {
         _again = false;
         final session = _session;
+        if (_narrationSource == NarrationSource.translation &&
+            translator != null &&
+            _pendingTranslationBlock != null &&
+            !_translationExhausted &&
+            _failure == null &&
+            (_units.length <= _cursor || _nextSegment >= _segments.length)) {
+          await _ensureTranslationSlice();
+          if (_disposed || session != _session || !isActive) break;
+        }
         _ensureUnits();
         var ahead = -_elapsed;
         // Only the reserve window is tried. Files beyond the gap count toward the purchase,
@@ -538,7 +716,7 @@ class FileNarrationController extends NarrationController {
   void _flush() {
     unawaited(
       library.flush().catchError((Object error) {
-        library.recordFileFailure('state.json / settings.json', error);
+        if (!_disposed) library.recordFileFailure('state.json / settings.json', error);
       }),
     );
   }
@@ -620,7 +798,8 @@ class FileNarrationController extends NarrationController {
     if (_cursor >= _units.length) _ensureUnits();
     final more =
         _nextSegment < _segments.length ||
-        _nextChapter < _book!.chapters.length;
+        _nextChapter < _book!.chapters.length ||
+        (_narrationSource == NarrationSource.translation && _pendingTranslationBlock != null && !_translationExhausted);
     if (_cursor >= _units.length && !more) {
       if (_sleep?.kind == SleepKind.endOfChapter) {
         _sleepAlarm?.cancel();
@@ -721,6 +900,8 @@ class FileNarrationController extends NarrationController {
     final title = library.entry(bookId).title;
     deleteBookNarration(bookId);
     queue.invalidateBook(bookId, deleted: true);
+    unawaited(translator?.deleteBook(bookId) ?? Future<void>.value());
+    unawaited(recap?.deleteBook(bookId) ?? Future<void>.value());
     unawaited(
       library.deleteBook(bookId).catchError((Object error) {
         if (library.shelf.any((book) => book.id == bookId)) {

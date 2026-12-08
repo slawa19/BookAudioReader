@@ -51,6 +51,14 @@ class TranslationCoordinator {
   final Set<String> _deletedBooks = {};
   final Map<String, Future<ChapterTranslation>> _inFlightChapters = {};
   final Map<String, Future<TranslatedNote>> _inFlightNotes = {};
+  final StreamController<({String bookId, String targetLang, int chapterIndex})> _chapterUpdates =
+      StreamController<({String bookId, String targetLang, int chapterIndex})>.broadcast();
+
+  Stream<({String bookId, String targetLang, int chapterIndex})> get onChapterUpdated => _chapterUpdates.stream;
+
+  void dispose() {
+    _chapterUpdates.close();
+  }
 
   int _generationOf(String bookId) => _bookGenerations[bookId] ?? 0;
 
@@ -457,6 +465,9 @@ class TranslationCoordinator {
           memory: memory,
           cancelled: () => _isCancelled(book.id, expectedGen),
         );
+        if (!_chapterUpdates.isClosed && !_isCancelled(book.id, expectedGen)) {
+          _chapterUpdates.add((bookId: book.id, targetLang: targetLang, chapterIndex: chapterIndex));
+        }
         final updated = await store.loadChapter(
           book.id,
           chapterIndex,

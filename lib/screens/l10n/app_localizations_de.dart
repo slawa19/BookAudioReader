@@ -593,4 +593,77 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get voiceCharConversational => 'gesprächig';
+
+  @override
+  String get translationLanguage => 'Übersetzungssprache';
+
+  @override
+  String get sameAsInterface => 'Wie die Oberfläche';
+
+  @override
+  String get readingMode => 'Lesemodus';
+
+  @override
+  String get viewOriginal => 'Original';
+
+  @override
+  String get viewTranslation => 'Übersetzung';
+
+  @override
+  String get viewBilingual => 'Zweisprachig';
+
+  @override
+  String get narrationSource => 'Vorlesesprache';
+
+  @override
+  String get translateChapterAhead => 'Kapitel übersetzen';
+
+  @override
+  String get retranslateChapter => 'Neu übersetzen';
+
+  @override
+  String get translatingProgress => 'Übersetze…';
+
+  @override
+  String translationSettingsHint(String lang) {
+    return 'Zielsprache: $lang';
+  }
+
+  @override
+  String get changeInSettings => 'Einstellungen';
+
+  @override
+  String get recapTitle => 'Was bisher geschah?';
+
+  @override
+  String get recapLoading => 'Erstelle Zusammenfassung ohne Spoiler…';
+
+  @override
+  String get recapEmpty => 'Noch nichts zusammenzufassen — lies etwas weiter.';
+
+  @override
+  String get recapCharacters => 'Figuren & Orte';
+
+  @override
+  String get recapLiveChapter => 'Aktuelles Kapitel (bis hierher)';
+
+  @override
+  String get recapRetry => 'Erneut versuchen';
+
+  @override
+  String recapProgress(int done, int total) {
+    return 'Abschnitte verarbeitet: $done von $total';
+  }
+
+  @override
+  String get langEs => 'Español';
+
+  @override
+  String get langFr => 'Français';
+
+  @override
+  String get langIt => 'Italiano';
+
+  @override
+  String get langPt => 'Português';
 }

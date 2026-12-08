@@ -594,4 +594,78 @@ class AppLocalizationsUk extends AppLocalizations {
 
   @override
   String get voiceCharConversational => 'розмовний';
+
+  @override
+  String get translationLanguage => 'Мова перекладу';
+
+  @override
+  String get sameAsInterface => 'Як інтерфейс';
+
+  @override
+  String get readingMode => 'Текст на екрані';
+
+  @override
+  String get viewOriginal => 'Оригінал';
+
+  @override
+  String get viewTranslation => 'Переклад';
+
+  @override
+  String get viewBilingual => 'Двомовний';
+
+  @override
+  String get narrationSource => 'Мова озвучення';
+
+  @override
+  String get translateChapterAhead => 'Перекласти розділ';
+
+  @override
+  String get retranslateChapter => 'Перекласти наново';
+
+  @override
+  String get translatingProgress => 'Перекладаю…';
+
+  @override
+  String translationSettingsHint(String lang) {
+    return 'Цільова мова: $lang';
+  }
+
+  @override
+  String get changeInSettings => 'Налаштування';
+
+  @override
+  String get recapTitle => 'Що було раніше?';
+
+  @override
+  String get recapLoading => 'Збираю переказ без спойлерів…';
+
+  @override
+  String get recapEmpty =>
+      'Поки що нічого переказувати — прочитайте трохи далі.';
+
+  @override
+  String get recapCharacters => 'Персонажі та місця';
+
+  @override
+  String get recapLiveChapter => 'Поточний розділ (до місця читання)';
+
+  @override
+  String get recapRetry => 'Повторити';
+
+  @override
+  String recapProgress(int done, int total) {
+    return 'Оброблено розділів: $done з $total';
+  }
+
+  @override
+  String get langEs => 'Español';
+
+  @override
+  String get langFr => 'Français';
+
+  @override
+  String get langIt => 'Italiano';
+
+  @override
+  String get langPt => 'Português';
 }

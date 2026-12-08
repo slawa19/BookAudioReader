@@ -593,4 +593,78 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get voiceCharConversational => 'разговорный';
+
+  @override
+  String get translationLanguage => 'Язык перевода';
+
+  @override
+  String get sameAsInterface => 'Как интерфейс';
+
+  @override
+  String get readingMode => 'Текст на экране';
+
+  @override
+  String get viewOriginal => 'Оригинал';
+
+  @override
+  String get viewTranslation => 'Перевод';
+
+  @override
+  String get viewBilingual => 'Двуязычный';
+
+  @override
+  String get narrationSource => 'Язык озвучки';
+
+  @override
+  String get translateChapterAhead => 'Перевести всю главу';
+
+  @override
+  String get retranslateChapter => 'Перевести главу заново';
+
+  @override
+  String get translatingProgress => 'Перевожу…';
+
+  @override
+  String translationSettingsHint(String lang) {
+    return 'Целевой язык: $lang';
+  }
+
+  @override
+  String get changeInSettings => 'В настройках';
+
+  @override
+  String get recapTitle => 'Что было раньше?';
+
+  @override
+  String get recapLoading => 'Собираю пересказ без спойлеров…';
+
+  @override
+  String get recapEmpty =>
+      'Пока нечего пересказывать — прочитайте немного вперёд.';
+
+  @override
+  String get recapCharacters => 'Персонажи и места';
+
+  @override
+  String get recapLiveChapter => 'Текущая глава (до места чтения)';
+
+  @override
+  String get recapRetry => 'Повторить';
+
+  @override
+  String recapProgress(int done, int total) {
+    return 'Обработано разделов: $done из $total';
+  }
+
+  @override
+  String get langEs => 'Español';
+
+  @override
+  String get langFr => 'Français';
+
+  @override
+  String get langIt => 'Italiano';
+
+  @override
+  String get langPt => 'Português';
 }

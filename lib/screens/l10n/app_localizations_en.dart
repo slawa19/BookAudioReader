@@ -591,4 +591,77 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get voiceCharConversational => 'conversational';
+
+  @override
+  String get translationLanguage => 'Translation language';
+
+  @override
+  String get sameAsInterface => 'Same as interface';
+
+  @override
+  String get readingMode => 'Reading text';
+
+  @override
+  String get viewOriginal => 'Original';
+
+  @override
+  String get viewTranslation => 'Translation';
+
+  @override
+  String get viewBilingual => 'Bilingual';
+
+  @override
+  String get narrationSource => 'Narration audio';
+
+  @override
+  String get translateChapterAhead => 'Translate chapter';
+
+  @override
+  String get retranslateChapter => 'Re-translate chapter';
+
+  @override
+  String get translatingProgress => 'Translating…';
+
+  @override
+  String translationSettingsHint(String lang) {
+    return 'Target language: $lang';
+  }
+
+  @override
+  String get changeInSettings => 'Settings';
+
+  @override
+  String get recapTitle => 'What happened so far?';
+
+  @override
+  String get recapLoading => 'Building spoiler-free recap…';
+
+  @override
+  String get recapEmpty => 'Nothing to recap yet — read a bit further first.';
+
+  @override
+  String get recapCharacters => 'Characters & places';
+
+  @override
+  String get recapLiveChapter => 'Current chapter (up to here)';
+
+  @override
+  String get recapRetry => 'Retry';
+
+  @override
+  String recapProgress(int done, int total) {
+    return 'Processed sections: $done of $total';
+  }
+
+  @override
+  String get langEs => 'Español';
+
+  @override
+  String get langFr => 'Français';
+
+  @override
+  String get langIt => 'Italiano';
+
+  @override
+  String get langPt => 'Português';
 }

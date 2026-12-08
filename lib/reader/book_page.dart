@@ -37,6 +37,7 @@ class BookPage extends StatelessWidget {
     required this.colors,
     required this.imageFor,
     this.highlightBlocks = const {},
+    this.translatedBlocks = const {},
   });
 
   final Book book;
@@ -45,6 +46,7 @@ class BookPage extends StatelessWidget {
   final PageColors colors;
   final ImageProvider Function(String imageId) imageFor;
   final Set<int> highlightBlocks;
+  final Map<int, Block> translatedBlocks;
 
   @override
   Widget build(BuildContext context) {
@@ -60,7 +62,7 @@ class BookPage extends StatelessWidget {
         for (final f in page.fragments)
           if (highlightBlocks.contains(f.block) && !f.isImage)
             Positioned(
-              key: ValueKey('hl-${f.block}-${f.start}'),
+              key: ValueKey('hl-${f.block}-${f.start}${f.secondary ? '-s' : ''}'),
               top: f.top - 2,
               height: f.height + 4,
               left: -8,
@@ -70,12 +72,13 @@ class BookPage extends StatelessWidget {
               ),
             ),
         for (final f in page.fragments)
-          if (book.blocks[f.block].kind == BlockKind.cite)
+          if ((f.secondary ? book.blocks[f.block] : (translatedBlocks[f.block] ?? book.blocks[f.block])).kind ==
+              BlockKind.cite)
             Positioned(
-              key: ValueKey('rule-${f.block}-${f.start}'),
+              key: ValueKey('rule-${f.block}-${f.start}${f.secondary ? '-s' : ''}'),
               top: f.top + 2,
               height: math.max(0, f.height - 4),
-              left: style.citeRuleX,
+              left: (f.secondary ? style.secondary : style).citeRuleX,
               width: 2,
               child: DecoratedBox(decoration: BoxDecoration(color: colors.rule)),
             ),
@@ -85,7 +88,9 @@ class BookPage extends StatelessWidget {
   }
 
   Widget _fragment(PageFragment f) {
-    final block = book.blocks[f.block];
+    final block = f.secondary ? book.blocks[f.block] : (translatedBlocks[f.block] ?? book.blocks[f.block]);
+    final activeStyle = f.secondary ? style.secondary : style;
+    final inkColor = f.secondary ? colors.ink2 : colors.ink;
     if (f.isImage) {
       final size = f.imageSize!;
       return Positioned(
@@ -114,20 +119,28 @@ class BookPage extends StatelessWidget {
         height: f.height,
         child: Center(
           child: Text('*  *  *',
-              textScaler: TextScaler.noScaling, style: style.body.copyWith(color: colors.ink2, height: 1)),
+              textScaler: TextScaler.noScaling, style: activeStyle.body.copyWith(color: colors.ink2, height: 1)),
         ),
       );
     }
     return Positioned(
       top: f.top,
-      left: fragmentInset(style, block),
+      left: fragmentInset(activeStyle, block),
       right: 0,
       // RichText, like TextPainter, uses the page's explicit style. Text.rich added the system boldText
       // only when painting, although the measurement had no such weight.
       child: RichText(
-        text: pieceSpan(style, block, f.start, f.end, color: colors.ink, subColor: colors.ink2, noteColor: colors.accent),
+        text: pieceSpan(
+          activeStyle,
+          block,
+          f.start,
+          f.end,
+          color: inkColor,
+          subColor: colors.ink2,
+          noteColor: colors.accent,
+        ),
         textAlign: pieceAlign(block),
-        strutStyle: pieceStrut(style, block),
+        strutStyle: pieceStrut(activeStyle, block),
         textScaler: TextScaler.noScaling,
         softWrap: true,
       ),
@@ -154,6 +167,7 @@ PageHit hitTestPage({
   required PageStyle style,
   required double columnWidth,
   required Offset p,
+  Map<int, Block> translatedBlocks = const {},
 }) {
   int? block;
   for (final f in page.fragments) {
@@ -164,14 +178,15 @@ PageHit hitTestPage({
   PageHit? best;
   var bestDistance = double.infinity;
   for (final f in page.fragments) {
-    final b = book.blocks[f.block];
+    final b = f.secondary ? book.blocks[f.block] : (translatedBlocks[f.block] ?? book.blocks[f.block]);
+    final s = f.secondary ? style.secondary : style;
     if (f.isImage || b.kind == BlockKind.separator) continue;
     if (p.dy < f.top - noteTarget || p.dy > f.top + f.height + noteTarget) continue;
-    final refs = b.spans.where((s) => s.style == SpanStyle.noteRef && s.start < f.end && s.end > f.start);
+    final refs = b.spans.where((sp) => sp.style == SpanStyle.noteRef && sp.start < f.end && sp.end > f.start);
     if (refs.isEmpty) continue;
-    final tp = piecePainter(style, b, f.start, f.end, width: columnWidth);
+    final tp = piecePainter(s, b, f.start, f.end, width: columnWidth);
     final shift = hasIndent(b, f.start) ? 1 : 0;
-    final inset = fragmentInset(style, b);
+    final inset = fragmentInset(s, b);
     for (final r in refs) {
       final boxes = tp.getBoxesForSelection(
           TextSelection(
