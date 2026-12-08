@@ -1,18 +1,24 @@
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:audiobook_reader/audio/file_audio_store.dart';
 import 'package:audiobook_reader/audio/wav_audio_encoder.dart';
 import 'package:audiobook_reader/book/model.dart';
 import 'package:audiobook_reader/book/parse.dart';
 import 'package:audiobook_reader/library/file_library.dart';
+import 'package:audiobook_reader/library/library.dart';
 import 'package:audiobook_reader/library/settings.dart';
 import 'package:audiobook_reader/playback/chapter_download.dart';
 import 'package:audiobook_reader/playback/file_chapter_download.dart';
 import 'package:audiobook_reader/playback/narration.dart';
 import 'package:audiobook_reader/playback/synthesis_queue.dart';
 import 'package:audiobook_reader/playback/tariffs.dart';
+import 'package:audiobook_reader/translation/coordinator.dart';
+import 'package:audiobook_reader/translation/fake_engine.dart';
+import 'package:audiobook_reader/translation/file_store.dart';
 import 'package:audiobook_reader/tts/engine.dart';
 import 'package:audiobook_reader/tts/fake_engine.dart';
+import 'package:audiobook_reader/tts/fingerprint.dart';
 import 'package:audiobook_reader/tts/segments.dart';
 import 'package:audiobook_reader/tts/voices.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -749,5 +755,75 @@ void main() {
       d.downloads.dispose();
       expect(d.awake.enabled, isFalse);
     });
+  });
+
+  test('translated FileChapterDownloads releases wake lock on external cancel, hydrates cache for isVoiced, and stops on same-style language change', () async {
+    final h = await PlaybackHarness.create(
+      playbackBook([
+        ['First translated line.'],
+      ]),
+    );
+    h.settings.language = 'en';
+    h.settings.translationLanguage = 'es';
+    h.library.setBookViewMode(h.book.id, ViewMode.translation);
+
+    final awake = FakeScreenAwake();
+    final trEngine = FakeTranslationEngine(manual: true);
+    final translator = TranslationCoordinator(engine: trEngine, store: FileTranslationStore(h.root));
+    final dl = FileChapterDownloads(
+      queue: h.queue,
+      tariffs: Tariffs(today: h.clock.now),
+      bookFor: (_) => h.book,
+      screenAwake: awake,
+      translator: translator,
+      translationLanguage: () => h.settings.effectiveTranslationLanguage('en'),
+    );
+    addTearDown(() {
+      dl.dispose();
+      translator.dispose();
+    });
+
+    // 1. External translator cancellation must terminate task and release wake lock.
+    dl.start(h.book, 0, h.profile);
+    await until(() => trEngine.calls.isNotEmpty, 'download triggers translation');
+    expect(awake.enabled, isTrue);
+    translator.cancelBook(h.book.id);
+    trEngine.calls.first.release();
+    await until(() => dl.task == null, 'cancelled translation stops task');
+    expect(awake.enabled, isFalse);
+
+    // 2. Switching translationLanguage between same-style fallback languages (es -> fr) stops task.
+    h.settings.translationLanguage = 'es';
+    dl.start(h.book, 0, h.profile);
+    await until(() => trEngine.calls.length >= 2, 'second translation starts');
+    h.settings.translationLanguage = 'fr';
+    await until(() => dl.task == null, 'same-style language switch stops task');
+    trEngine.calls[1].release();
+    await ioSettled();
+
+    // 3. Cached translated chapter hydrates from store so isVoiced accurately becomes true after restart.
+    final freshProfile = dl.profileFor(h.book.id);
+    final completeTr = TranslationCoordinator(engine: FakeTranslationEngine(), store: FileTranslationStore(h.root));
+    addTearDown(completeTr.dispose);
+    final cached = await completeTr.translateChapterAhead(h.book, 0, targetLang: 'fr');
+    final segText = cached.blocks[0]!.speechText;
+    await h.audio.put(
+      fingerprint(segText, freshProfile, h.audio.formatId),
+      Uint8List(400),
+      24000,
+      bookId: h.book.id,
+    );
+    // Create a fresh FileChapterDownloads without in-memory cache.
+    final dlRestarted = FileChapterDownloads(
+      queue: h.queue,
+      tariffs: Tariffs(today: h.clock.now),
+      bookFor: (_) => h.book,
+      screenAwake: FakeScreenAwake(),
+      translator: completeTr,
+      translationLanguage: () => 'fr',
+    );
+    addTearDown(dlRestarted.dispose);
+    expect(dlRestarted.isVoiced(h.book.id, 0, freshProfile), isFalse);
+    await until(() => dlRestarted.isVoiced(h.book.id, 0, freshProfile), 'hydrates translated chapter cache for isVoiced');
   });
 }

@@ -8,7 +8,14 @@ import 'package:audiobook_reader/library/file_library.dart';
 import 'package:audiobook_reader/library/library.dart';
 import 'package:audiobook_reader/library/settings.dart';
 import 'package:audiobook_reader/playback/file_quote_audio.dart';
+import 'package:audiobook_reader/playback/quote_audio.dart';
+import 'package:audiobook_reader/screens/l10n/app_localizations.dart';
+import 'package:audiobook_reader/screens/quote_builder_screen.dart';
+import 'package:audiobook_reader/screens/services.dart';
+import 'package:audiobook_reader/translation/coordinator.dart';
+import 'package:audiobook_reader/translation/fake_engine.dart';
 import 'package:audiobook_reader/translation/quotes.dart';
+import 'package:audiobook_reader/translation/store.dart';
 import 'package:audiobook_reader/tts/fake_engine.dart';
 import 'package:audiobook_reader/tts/fingerprint.dart';
 import 'package:audiobook_reader/tts/voices.dart';
@@ -17,6 +24,32 @@ import 'package:material_ui/material_ui.dart';
 
 import 'support/flows.dart';
 import 'support/harness.dart';
+
+class _RecordingQuoteAudioResolver implements QuoteAudioResolver {
+  _RecordingQuoteAudioResolver(this.inner);
+  final QuoteAudioResolver inner;
+  final List<String> resolvedTexts = [];
+
+  @override
+  bool hasCachedAudio({required String bookId, required String speechText, required VoiceProfile profile}) =>
+      inner.hasCachedAudio(bookId: bookId, speechText: speechText, profile: profile);
+
+  @override
+  Future<QuoteAudioClip> resolveQuoteAudio({
+    required Book book,
+    required String speechText,
+    required VoiceProfile profile,
+  }) {
+    resolvedTexts.add(speechText);
+    return inner.resolveQuoteAudio(book: book, speechText: speechText, profile: profile);
+  }
+
+  @override
+  void removeBookCache(String bookId) => inner.removeBookCache(bookId);
+
+  @override
+  void clearAllCache() => inner.clearAllCache();
+}
 
 void main() {
   group('Spec 004 Stage 3 pure-Dart quote logic (FR-7, FR-8)', () {
@@ -157,6 +190,27 @@ void main() {
       // 3. Clearing audio removes quotes_cache too.
       audio.removeBook(book.id);
       expect(resolver.hasCachedAudio(bookId: book.id, speechText: 'Whole cached', profile: profile), isFalse);
+
+      // 4. Late quote synthesis after removeBookCache does not recreate deleted quotes_cache/.
+      final delayedEngine = FakeTtsEngine(manual: true);
+      final delayedResolver = FileQuoteAudioResolver(
+        root: libDir,
+        audio: audio,
+        encoder: audio.encoder,
+        engine: delayedEngine,
+        library: library,
+      );
+      final lateWrite = delayedResolver.resolveQuoteAudio(
+        book: book,
+        speechText: 'Delayed quote.',
+        profile: profile,
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+      expect(delayedEngine.calls.length, 1);
+      delayedResolver.removeBookCache(book.id);
+      delayedEngine.calls.single.release();
+      await expectLater(lateWrite, throwsA(isA<StateError>()));
+      expect(Directory('${libDir.path}/books/${book.id}/quotes_cache').existsSync(), isFalse);
     });
   });
 
@@ -225,6 +279,84 @@ void main() {
       expect(p.quoteExporter.mp4Calls.single.height, 1080);
       expect(p.quoteExporter.sharedFiles.length, 2);
       expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('QuoteBuilder honors custom selection offsets in Original mode and blocks Translation export while translation loads', (tester) async {
+      final p = await pumpPrototype(tester, size: phone412, textScale: 1.0, locale: 'en');
+      final trEngine = FakeTranslationEngine(manual: true);
+      final translator = TranslationCoordinator(engine: trEngine, store: MemoryTranslationStore());
+      addTearDown(translator.dispose);
+      final recorder = _RecordingQuoteAudioResolver(p.quoteAudio);
+      final services = AppServices(
+        library: p.services.library,
+        settings: p.services.settings,
+        narration: p.services.narration,
+        downloads: p.services.downloads,
+        sampler: p.services.sampler,
+        audio: p.services.audio,
+        tariffs: p.services.tariffs,
+        addBook: p.services.addBook,
+        openUrl: p.services.openUrl,
+        spentByMonth: p.services.spentByMonth,
+        themePreviews: p.services.themePreviews,
+        translator: translator,
+        recap: p.services.recap,
+        quoteAudio: recorder,
+        quoteExporter: p.services.quoteExporter,
+        translationLanguage: () => 'ru',
+      );
+      final book = Book(
+        id: 'kapitanskaya',
+        title: 'Title',
+        author: 'Author',
+        language: 'en',
+        chapters: const [Chapter(title: 'Ch 1', level: 1, firstBlock: 0, blockCount: 1)],
+        blocks: const [
+          Block(index: 0, kind: BlockKind.paragraph, text: 'Alpha beta first sentence. Second sentence ignored.'),
+        ],
+        notes: const {},
+      );
+      services.library.setBookViewMode(book.id, ViewMode.original);
+      services.library.setBookNarrationSource(book.id, NarrationSource.original);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          locale: const Locale('en'),
+          home: QuoteBuilderScreen(
+            services: services,
+            book: book,
+            initialSpan: const QuoteSpan(startBlock: 0, startOffset: 11, endBlock: 0, endOffset: 26),
+          ),
+        ),
+      );
+      await settle(tester);
+
+      // Export Ogg in Original mode -> must pass exact custom trimmed substring ('first sentence.'), NOT full paragraph.
+      final oggBtn = find.byKey(const Key('quote-export-ogg'));
+      await tester.ensureVisible(oggBtn);
+      await settle(tester);
+      await tester.tap(oggBtn);
+      await tester.pump(const Duration(milliseconds: 400));
+      await settle(tester);
+      expect(recorder.resolvedTexts.single, 'first sentence.');
+
+      // Switch audio source to Translation -> export buttons disabled while translation is pending!
+      final trChip = find.byKey(const Key('quote-audio-translation'));
+      await tester.ensureVisible(trChip);
+      await settle(tester);
+      await tester.tap(trChip);
+      await tester.pump();
+
+      expect(tester.widget<FilledButton>(find.byKey(const Key('quote-export-mp4'))).onPressed, isNull);
+      expect(tester.widget<FilledButton>(oggBtn).onPressed, isNull);
+
+      // Complete pending translation -> export re-enables with translated speech text.
+      expect(trEngine.calls.length, 1);
+      trEngine.calls.single.release();
+      await settle(tester);
+      expect(tester.widget<FilledButton>(oggBtn).onPressed, isNotNull);
     });
   });
 }

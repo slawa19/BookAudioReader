@@ -12,6 +12,7 @@ class FileRecapStore implements RecapStore {
 
   final Directory root;
   final Map<String, Future<void>> _locks = {};
+  final Map<String, int> _bookGens = {};
   var _tmpCounter = 0;
 
   Future<T> _serialized<T>(String key, Future<T> Function() action) {
@@ -30,11 +31,11 @@ class FileRecapStore implements RecapStore {
   File _recapFile(String bookId, String targetLang) =>
       File('${root.path}/books/$bookId/recaps/${safeLangSegment(targetLang)}.json');
 
-  Future<void> _writeJsonAtomic(File target, Map<String, Object?> data) async {
-    await target.parent.create(recursive: true);
+  void _writeJsonAtomicSync(File target, Map<String, Object?> data) {
+    target.parent.createSync(recursive: true);
     final tmp = File('${target.path}.${_tmpCounter++}.tmp');
-    await tmp.writeAsString(jsonEncode(data), flush: true);
-    await tmp.rename(target.path);
+    tmp.writeAsStringSync(jsonEncode(data), flush: true);
+    tmp.renameSync(target.path);
   }
 
   @override
@@ -64,27 +65,36 @@ class FileRecapStore implements RecapStore {
     bool Function()? cancelled,
   }) {
     return _serialized('$bookId::${summary.targetLang}', () async {
-      if (cancelled != null && cancelled()) return;
+      final startGen = _bookGens[bookId] ?? 0;
+      if ((cancelled != null && cancelled()) || startGen != (_bookGens[bookId] ?? 0)) return;
       final existing = await loadRecap(
         bookId,
         targetLang: summary.targetLang,
         parserVersion: summary.parserVersion,
       );
-      if (cancelled != null && cancelled()) return;
+      if ((cancelled != null && cancelled()) || startGen != (_bookGens[bookId] ?? 0)) return;
       final next = RecapDocument(
         parserVersion: summary.parserVersion,
         targetLang: summary.targetLang,
         chapters: {...?existing?.chapters, summary.chapterIndex: summary},
       );
-      await _writeJsonAtomic(_recapFile(bookId, summary.targetLang), next.toJson());
+      _writeJsonAtomicSync(_recapFile(bookId, summary.targetLang), next.toJson());
     });
   }
 
   @override
   Future<void> deleteBook(String bookId) async {
+    _bookGens[bookId] = (_bookGens[bookId] ?? 0) + 1;
+    final pending = [
+      for (final entry in _locks.entries)
+        if (entry.key.startsWith('$bookId::')) entry.value.catchError((Object _) {}),
+    ];
+    if (pending.isNotEmpty) {
+      await Future.wait(pending);
+    }
     final dir = Directory('${root.path}/books/$bookId/recaps');
-    if (await dir.exists()) {
-      await dir.delete(recursive: true);
+    if (dir.existsSync()) {
+      dir.deleteSync(recursive: true);
     }
   }
 }

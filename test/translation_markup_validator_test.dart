@@ -209,5 +209,22 @@ void main() {
       );
       expect(tmExempt.validation.ok, isTrue);
     });
+
+    test('literal double brackets escaped to &#91;&#91; do not fail numeric validation', () {
+      const src = Block(index: 0, kind: BlockKind.paragraph, text: 'Code uses [[double brackets]] safely.');
+      final enc = [encodeBlockForTranslation(src)];
+      expect(enc.single.encodedText, contains('&#91;&#91;'));
+
+      final res = validateAndDecodeWindow(
+        sourceBlocks: const [src],
+        encodedBlocks: enc,
+        translatedById: const {0: 'Код использует [[двойные скобки]] безопасно.'},
+        sourceLang: 'en',
+        targetLang: 'ru',
+        contextSnippets: const [],
+      );
+      expect(res.validation.ok, isTrue);
+      expect(res.blocks[0]!.displayText, 'Код использует [[двойные скобки]] безопасно.');
+    });
   });
 }

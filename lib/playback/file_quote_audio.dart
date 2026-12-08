@@ -32,6 +32,8 @@ class FileQuoteAudioResolver implements QuoteAudioResolver {
   final DateTime Function() _clock;
 
   final Map<String, Future<QuoteAudioClip>> _inFlight = {};
+  int _globalGen = 0;
+  final Map<String, int> _bookGens = {};
 
   static String _safeComp(String raw) => raw.replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '_');
 
@@ -91,6 +93,9 @@ class FileQuoteAudioResolver implements QuoteAudioResolver {
     final existingFlight = _inFlight[flightKey];
     if (existingFlight != null) return existingFlight;
 
+    final startGlobalGen = _globalGen;
+    final startBookGen = _bookGens[book.id] ?? 0;
+
     final future = () async {
       final result = await engine.synthesize(speechText, profile);
       await library.recordUsage(
@@ -99,8 +104,9 @@ class FileQuoteAudioResolver implements QuoteAudioResolver {
         inputTokens: result.usage.inputTokens ?? 0,
         at: _clock(),
       );
-      final target = _cacheFile(book.id, fp);
-      await target.parent.create(recursive: true);
+      if (startGlobalGen != _globalGen || startBookGen != (_bookGens[book.id] ?? 0)) {
+        throw StateError('Quote audio write cancelled');
+      }
       final tmpRoot = Directory('${root.path}/tmp/quotes')..createSync(recursive: true);
       final work = tmpRoot.createTempSync('q-');
       try {
@@ -108,18 +114,23 @@ class FileQuoteAudioResolver implements QuoteAudioResolver {
         final out = File('${work.path}/out.${encoder.extension}');
         await pcm.writeAsBytes(result.pcm, flush: true);
         await encoder.encode(pcmPath: pcm.path, outputPath: out.path, sampleRate: result.sampleRate);
-        await out.rename(target.path);
+        if (startGlobalGen != _globalGen || startBookGen != (_bookGens[book.id] ?? 0)) {
+          throw StateError('Quote audio write cancelled');
+        }
+        final target = _cacheFile(book.id, fp);
+        target.parent.createSync(recursive: true);
+        out.renameSync(target.path);
+        _evictOverflow(book.id);
+        return QuoteAudioClip(
+          fingerprint: fp,
+          filePath: target.path,
+          reusedBookAudio: false,
+          cacheHit: false,
+          duration: est,
+        );
       } finally {
         if (work.existsSync()) work.deleteSync(recursive: true);
       }
-      _evictOverflow(book.id);
-      return QuoteAudioClip(
-        fingerprint: fp,
-        filePath: target.path,
-        reusedBookAudio: false,
-        cacheHit: false,
-        duration: est,
-      );
     }();
 
     final tracked = future.whenComplete(() {
@@ -143,12 +154,14 @@ class FileQuoteAudioResolver implements QuoteAudioResolver {
 
   @override
   void removeBookCache(String bookId) {
+    _bookGens[bookId] = (_bookGens[bookId] ?? 0) + 1;
     final dir = _cacheDir(bookId);
     if (dir.existsSync()) dir.deleteSync(recursive: true);
   }
 
   @override
   void clearAllCache() {
+    _globalGen++;
     final booksDir = Directory('${root.path}/books');
     if (!booksDir.existsSync()) return;
     for (final book in booksDir.listSync(followLinks: false).whereType<Directory>()) {

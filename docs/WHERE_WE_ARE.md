@@ -15,6 +15,15 @@ The repository was created on 2026-11-14. Spec 001 (the first version) is being 
 | 2. Narration: Gemini, queue, player, background, spend, key | yes | yes, 2026-11-16 by checklist through adb: player, jumps, page return, background, notification, headset buttons by emulation; screen off, lock screen, real headphones, a phone call — no | **no (SC-2)**; the owner accepted the voice, speed and paragraph joins on 2026-11-15 |
 | 3. Polish: TXT, sleep timer, "Download chapter", "Delete narration" | yes | sleep timer, "Download chapter", "Delete narration" — yes, 2026-11-16 on the fake build; TXT on the phone — no (there was no such file on it) | no (SC-3) |
 
+| Spec 004 stage (`feat/004-translation-recap-quotes`) | Written | Verified on the phone | Accepted by the owner |
+|---|---|---|---|
+| 0. Download retry budget (`FR-0`) & wake lock | yes | **no** | **no** |
+| 1. Pure-Dart translation core (`lib/translation/`) & disk cache | yes | **no** | **no** |
+| 2. Bilingual reading, decoupled narration, `文A` & AI Recap (`FR-1..FR-6`) | yes | **no** | **no** |
+| 3. Custom selection, Quote Card builder, `quotes_cache/` & Android MP4/Ogg exporter (`FR-7..FR-8`) | yes | **no** | **no** |
+
+**Spec 004 (2026-12-08, branch `feat/004-translation-recap-quotes`):** Stages 0–3 are implemented and passed Gate 2 dual independent review (OpenAI Codex Astra and Antigravity Gemini Pro; findings landed in [reviews/CODEX_REVIEW_004_2026-12-08.md](reviews/CODEX_REVIEW_004_2026-12-08.md)). Pending before merging to `main` and cutting Spec 005: physical phone verification of EGL/`MediaCodec` MP4 export & A/V sync, 48 kHz `.ogg` Opus playback in Telegram, `FileProvider` share sheet, bilingual layout/quotes, and wake-lock/lock-screen controls. Spec 005 registrations/prerequisites for the owner live in [SPEC_005_SETUP_GUIDE_RU.md](SPEC_005_SETUP_GUIDE_RU.md).
+
 External code review was done for stages 1 and 2, for the "jumps and TXT" batch, for the reading screen and for the
 architecture as a whole; the findings have been landed ([reviews/](reviews/)), the rework after the architecture
 review is spec 002, merged. The full phone check of 2026-11-16 found two defects — the notification after listening
@@ -106,6 +115,8 @@ Documents (the full index is [README.md](README.md)):
 - [specs/002-cleanup-after-reviews.md](specs/002-cleanup-after-reviews.md) — the rework after the architecture review
   of 2026-11-16; done and merged on 2026-11-16; verified on the phone with the fake build.
 - [specs/003-open-source.md](specs/003-open-source.md) — preparation for open-source publication (2026-11-17).
+- [specs/004-translation-recap-quotes.md](specs/004-translation-recap-quotes.md) — context-aware translation, bilingual reading, spoiler-free AI recap, and audio quote cards (2026-12-08).
+- [SPEC_005_SETUP_GUIDE_RU.md](SPEC_005_SETUP_GUIDE_RU.md) — owner step-by-step account/registration prerequisites for Spec 005 monetization & billing.
 - [RELEASING.md](RELEASING.md) — signed releases from GitHub Actions: how users verify the APK, how the maintainer cuts
   a release.
 - [reviews/](reviews/) — review records: of documents and the prototype (Codex, 2026-11-14), of code by stages, of the

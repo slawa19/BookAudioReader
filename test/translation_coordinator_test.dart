@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:audiobook_reader/book/model.dart';
@@ -5,7 +6,13 @@ import 'package:audiobook_reader/translation/coordinator.dart';
 import 'package:audiobook_reader/translation/engine.dart';
 import 'package:audiobook_reader/translation/fake_engine.dart';
 import 'package:audiobook_reader/translation/file_store.dart';
+import 'package:audiobook_reader/translation/gemini_engine.dart';
+import 'package:audiobook_reader/translation/memory.dart';
+import 'package:audiobook_reader/translation/recap.dart';
+import 'package:audiobook_reader/translation/store.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 
 Book _sampleBook() {
   return Book(
@@ -215,6 +222,106 @@ void main() {
 
     await coord.retranslateChapter(book, 1, targetLang: 'ru');
     expect(engine.calls.length, greaterThan(callsAfterAhead));
+  });
+
+  test('GeminiTranslationEngine rejects duplicate response block IDs before validation', () async {
+    final client = MockClient((_) async {
+      final body = jsonEncode({
+        'candidates': [
+          {
+            'finishReason': 'STOP',
+            'content': {
+              'parts': [
+                {
+                  'text': jsonEncode({
+                    'blocks': [
+                      {'id': 0, 'text': 'Dropped first text'},
+                      {'id': 0, 'text': 'Duplicate zero'},
+                      {'id': 1, 'text': 'Valid one'},
+                    ],
+                    'memoryDelta': <String, Object?>{},
+                  }),
+                },
+              ],
+            },
+          },
+        ],
+      });
+      return http.Response.bytes(utf8.encode(body), 200);
+    });
+    final engine = GeminiTranslationEngine(apiKey: 'k', transport: client);
+    await expectLater(
+      engine.translateWindow(
+        const TranslationWindowRequest(
+          sourceLang: 'en',
+          targetLang: 'ru',
+          systemInstruction: 'sys',
+          userPrompt: 'usr',
+          blocks: [
+            TranslationBlockInput(id: 0, text: 'Zero'),
+            TranslationBlockInput(id: 1, text: 'One'),
+          ],
+        ),
+      ),
+      throwsA(isA<TranslationError>().having((e) => e.reason, 'reason', TranslationErrorReason.invalidResponse)),
+    );
+  });
+
+  test('memory additions stamp conservative window end block so block 0 recap never leaks block 2 entities', () async {
+    final engine = FakeTranslationEngine(
+      onTranslate: (req) => TranslationResponse(
+        blocks: {for (final b in req.blocks) b.id: '[ru] ${b.text}'},
+        memoryDelta: const TranslationMemoryDelta(
+          entities: [EntityEntry(source: 'Keeper', target: 'Хранитель', firstSeenBlock: 0)],
+        ),
+      ),
+    );
+    final coord = TranslationCoordinator(engine: engine, store: store);
+    final book = _sampleBook();
+
+    await coord.ensureBlockTranslated(book, 0, targetLang: 'ru', prefetchNextWindow: false);
+    final mem = await store.loadMemory(book.id, targetLang: 'ru', parserVersion: book.parserVersion);
+    expect(mem.entities, isNotEmpty);
+    final filteredAt0 = filterMemoryUpTo(mem, 0);
+    expect(filteredAt0.entities, isEmpty);
+    final filteredAt2 = filterMemoryUpTo(mem, 2);
+    expect(filteredAt2.entities, isNotEmpty);
+  });
+
+  test('restoreBook re-enables translation after same-session deleteBook and reimport', () async {
+    final engine = FakeTranslationEngine();
+    final coord = TranslationCoordinator(engine: engine, store: store);
+    final book = _oneBlockBook('reimport-book');
+
+    await coord.deleteBook(book.id);
+    await expectLater(
+      coord.ensureBlockTranslated(book, 0, targetLang: 'ru', prefetchNextWindow: false),
+      throwsA(isA<TranslationError>().having((e) => e.reason, 'reason', TranslationErrorReason.cancelled)),
+    );
+
+    coord.restoreBook(book.id);
+    final ch = await coord.ensureBlockTranslated(book, 0, targetLang: 'ru', prefetchNextWindow: false);
+    expect(ch.blocks.containsKey(0), isTrue);
+  });
+
+  test('FileTranslationStore deleteBook serializes against commitWindow without recreating folder', () async {
+    final book = _oneBlockBook('race-del');
+    await Future.wait([
+      store.commitWindow(
+        bookId: book.id,
+        chapterIndex: 0,
+        parserVersion: 1,
+        targetLang: 'ru',
+        translatorVersion: 1,
+        model: 'm',
+        newBlocks: const {
+          0: TranslatedBlock(index: 0, displayText: 'Привет.', speechText: 'Привет.'),
+        },
+        memory: TranslationMemory(),
+      ),
+      store.deleteBook(book.id),
+    ]);
+    expect(Directory('${root.path}/books/${book.id}/translations').existsSync(), isFalse);
   });
 }
 

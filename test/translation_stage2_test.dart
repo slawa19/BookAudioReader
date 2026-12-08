@@ -281,4 +281,171 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   });
+
+  group('Spec 004 Gate 2 regression tests', () {
+    test('Bilingual ChapterPagination preserves block anchor when original offset exceeds translation length and backfills without extra gap', () async {
+      final book = Book(
+        id: 'bi-anchor',
+        title: 'Title',
+        author: 'Author',
+        language: 'en',
+        chapters: const [Chapter(title: 'Ch 1', level: 1, firstBlock: 0, blockCount: 2)],
+        blocks: [
+          Block(index: 0, kind: BlockKind.paragraph, text: 'Long original paragraph. ' * 12),
+          const Block(index: 1, kind: BlockKind.paragraph, text: 'Second paragraph.'),
+        ],
+        notes: const {},
+      );
+      final style = PageStyle(fontSize: 16, lineHeight: 27, textScaler: TextScaler.noScaling);
+      const column = Size(320, 420);
+      const translations = {
+        0: Block(index: 0, kind: BlockKind.paragraph, text: 'Короткий перевод.'),
+        1: Block(index: 1, kind: BlockKind.paragraph, text: 'Второй абзац.'),
+      };
+
+      // Reflow from offset 200 in original block 0 (> translated length 17) must stay on block 0, not skip to block 1.
+      final pag = ChapterPagination()
+        ..start(
+          book: book,
+          style: style,
+          column: column,
+          block: 0,
+          offset: 200,
+          throughBook: true,
+          bilingual: true,
+          translatedBlocks: translations,
+        );
+      while (!pag.isComplete) {
+        pag.advancePage();
+      }
+      expect(pag.pages.first.firstBlock, 0);
+      expect(pag.pages.first.fragments.any((f) => f.block == 0 && f.secondary), isTrue);
+      pag.dispose();
+
+      // Backfill pagination from block 1 via loadPrevious() must not insert an extra vertical gap inside paired block 0.
+      final backPag = ChapterPagination()
+        ..start(
+          book: book,
+          style: style,
+          column: const Size(320, 600),
+          block: 1,
+          offset: 0,
+          throughBook: false,
+          bilingual: true,
+          translatedBlocks: translations,
+        );
+      final count = await backPag.loadPrevious();
+      expect(count, greaterThanOrEqualTo(1));
+      final prevPage = backPag.pages.first;
+      final sec0 = prevPage.fragments.lastWhere((f) => f.block == 0 && f.secondary);
+      final pri0 = prevPage.fragments.firstWhere((f) => f.block == 0 && !f.secondary);
+      final expectedGap = 27.0 * 0.2;
+      expect((pri0.top - (sec0.top + sec0.height)).abs(), closeTo(expectedGap, 0.5));
+      backPag.dispose();
+    });
+
+    test('FileNarrationController skips leading non-translatable blocks, handles session switch during translation, and guards endOfChapter sleep', () async {
+      final root = Directory.systemTemp.createTempSync('stage2-gate2-ctrl-');
+      addTearDown(() => root.deleteSync(recursive: true));
+      final libDir = Directory('${root.path}/lib');
+      final bookFile = File('${root.path}/b.txt')..writeAsStringSync('***\n\nFirst spoken line.');
+
+      final clock = ManualPlaybackClock();
+      final settings = AppSettings(voice: defaultVoiceName, modelId: TtsModel.flash.id, apiKey: 'k')
+        ..language = 'en'
+        ..translationLanguage = 'ru';
+      final library = FileLibrary(libDir, settings: settings, clock: () => DateTime(2026, 12, 8, 12));
+      await library.ready;
+      final added = await library.addFile(bookFile.path, 'b.txt');
+      final parsed = await library.loadBook(added!.id);
+      // Book with leading separator + uncaptioned image + spoken block in both ch 0 and ch 1.
+      final book = Book(
+        id: parsed.id,
+        title: parsed.title,
+        author: parsed.author,
+        language: 'en',
+        chapters: const [
+          Chapter(title: 'Ch 1', level: 1, firstBlock: 0, blockCount: 3),
+          Chapter(title: 'Ch 2', level: 1, firstBlock: 3, blockCount: 2),
+        ],
+        blocks: const [
+          Block(index: 0, kind: BlockKind.separator, text: '***'),
+          Block(index: 1, kind: BlockKind.image, text: '', imageId: 'img-1'),
+          Block(index: 2, kind: BlockKind.paragraph, text: 'First spoken sentence.'),
+          Block(index: 3, kind: BlockKind.separator, text: '***'),
+          Block(index: 4, kind: BlockKind.paragraph, text: 'Second chapter sentence.'),
+        ],
+        notes: const {},
+      );
+      library.setBookViewMode(book.id, ViewMode.translation);
+
+      final audio = FileAudioStore(libDir, encoder: WavAudioEncoder());
+      final tts = FakeTtsEngine();
+      final queue = SynthesisQueue(engine: tts, audio: audio, library: library, settings: settings, clock: clock);
+      final player = FakePlayer(clock: clock);
+      final trEngine = FakeTranslationEngine(
+        manual: true,
+        onTranslate: (req) => TranslationResponse(blocks: {for (final b in req.blocks) b.id: 'Перевод ${b.id}.'}),
+      );
+      final translator = TranslationCoordinator(engine: trEngine, store: FileTranslationStore(libDir));
+      final controller = FileNarrationController(
+        library: library,
+        settings: settings,
+        queue: queue,
+        player: player,
+        sampler: FileVoiceSampler(queue: queue, player: FakePlayer(clock: clock)),
+        clock: clock,
+        translator: translator,
+        translationLanguage: () => 'ru',
+      );
+      addTearDown(() async {
+        controller.dispose();
+        translator.dispose();
+        queue.dispose();
+        await ioSettled();
+        await library.flush();
+        library.dispose();
+      });
+
+      // 1. Start from leading separator at chapter 0 -> translates block 2 and starts playing without blocking on ch 1.
+      controller.listen(book, const PageRange(ReadingPosition(0, 0), ReadingPosition(0, 0)));
+      await until(() => trEngine.calls.isNotEmpty, 'first translation call');
+      trEngine.calls.first.release();
+      await until(() => controller.state == NarrationState.playing, 'reaches playing despite leading separator');
+      expect(tts.calls.first.text, contains('Перевод 2.'));
+      // Wait for non-blocking lookahead for ch 1 (skipping separator at block 3!) and release it cleanly.
+      await until(() => trEngine.calls.length >= 2, 'lookahead translates ch 1 skipping separator');
+      trEngine.calls[1].release();
+      await until(() => controller.state == NarrationState.playing);
+
+      // 2. Session switch while a translation call is pending: reset store cleanly, readFrom block 4, then switch to block 2.
+      controller.pause();
+      translator.cancelBook(book.id);
+      await translator.store.deleteBook(book.id);
+      final callCountBeforeSwitch = trEngine.calls.length;
+      controller.readFrom(book, 4);
+      await until(() => trEngine.calls.length > callCountBeforeSwitch, 'second session translation starts');
+      // Switch session to block 2 before call finishes -> release old call -> new session must not starve!
+      controller.readFrom(book, 2);
+      controller.resume();
+      trEngine.calls[callCountBeforeSwitch].release();
+      await until(() => trEngine.calls.length > callCountBeforeSwitch + 1, 'third session translation runs without starving');
+      trEngine.calls[callCountBeforeSwitch + 1].release();
+      await until(() => controller.state == NarrationState.playing, 'new session reaches playing');
+
+      // 3. End-of-chapter sleep when next chapter translation is pending must NOT throw RangeError on exhaustion.
+      translator.cancelBook(book.id);
+      await translator.store.deleteChapter(book.id, 1, targetLang: 'ru');
+      controller.pause();
+      controller.readFrom(book, 2);
+      controller.resume();
+      controller.setSleepTimer(SleepTimer.endOfChapter(clock.now()));
+      await until(() => controller.state == NarrationState.playing, 'playing ch0 before finish');
+      clock.advance(const Duration(seconds: 30));
+      for (final c in trEngine.calls) {
+        c.release();
+      }
+      await ioSettled();
+    });
+  });
 }

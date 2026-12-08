@@ -14,6 +14,7 @@ class FileTranslationStore implements TranslationStore {
 
   final Directory root;
   final Map<String, Future<void>> _locks = {};
+  final Map<String, int> _bookGens = {};
   var _tmpCounter = 0;
 
   Future<T> _serialized<T>(String key, Future<T> Function() action) {
@@ -43,11 +44,11 @@ class FileTranslationStore implements TranslationStore {
     return File('${_langDir(bookId, targetLang).path}/notes/$digest.json');
   }
 
-  Future<void> _writeJsonAtomic(File target, Map<String, Object?> data) async {
-    await target.parent.create(recursive: true);
+  void _writeJsonAtomicSync(File target, Map<String, Object?> data) {
+    target.parent.createSync(recursive: true);
     final tmp = File('${target.path}.${_tmpCounter++}.tmp');
-    await tmp.writeAsString(jsonEncode(data), flush: true);
-    await tmp.rename(target.path);
+    tmp.writeAsStringSync(jsonEncode(data), flush: true);
+    tmp.renameSync(target.path);
   }
 
   @override
@@ -104,14 +105,15 @@ class FileTranslationStore implements TranslationStore {
     bool Function()? cancelled,
   }) {
     return _serialized('$bookId::$targetLang', () async {
-      if (cancelled != null && cancelled()) return;
+      final startGen = _bookGens[bookId] ?? 0;
+      if ((cancelled != null && cancelled()) || startGen != (_bookGens[bookId] ?? 0)) return;
       final existing = await loadChapter(
         bookId,
         chapterIndex,
         targetLang: targetLang,
         parserVersion: parserVersion,
       );
-      if (cancelled != null && cancelled()) return;
+      if ((cancelled != null && cancelled()) || startGen != (_bookGens[bookId] ?? 0)) return;
       final mergedBlocks = <int, TranslatedBlock>{
         ...?existing?.blocks,
         ...newBlocks,
@@ -124,13 +126,28 @@ class FileTranslationStore implements TranslationStore {
         model: model,
         blocks: mergedBlocks,
       );
-      await _writeJsonAtomic(_chapterFile(bookId, targetLang, chapterIndex), chapter.toJson());
-      if (cancelled != null && cancelled()) return;
-      await _writeJsonAtomic(_memoryFile(bookId, targetLang), {
-        'parserVersion': parserVersion,
-        'targetLang': targetLang,
-        ...memory.toJson(),
-      });
+      final memFile = _memoryFile(bookId, targetLang);
+      final chFile = _chapterFile(bookId, targetLang, chapterIndex);
+      memFile.parent.createSync(recursive: true);
+      final memTmp = File('${memFile.path}.${_tmpCounter++}.tmp');
+      final chTmp = File('${chFile.path}.${_tmpCounter++}.tmp');
+      try {
+        memTmp.writeAsStringSync(
+          jsonEncode({'parserVersion': parserVersion, 'targetLang': targetLang, ...memory.toJson()}),
+          flush: true,
+        );
+        chTmp.writeAsStringSync(jsonEncode(chapter.toJson()), flush: true);
+        if ((cancelled != null && cancelled()) || startGen != (_bookGens[bookId] ?? 0)) {
+          return;
+        }
+        // Publish glossary BEFORE chapter synchronously (no await/cancel check between renames)
+        // so an on-disk chapter always has its matching TranslationMemory.
+        memTmp.renameSync(memFile.path);
+        chTmp.renameSync(chFile.path);
+      } finally {
+        if (memTmp.existsSync()) memTmp.deleteSync();
+        if (chTmp.existsSync()) chTmp.deleteSync();
+      }
     });
   }
 
@@ -162,8 +179,9 @@ class FileTranslationStore implements TranslationStore {
     bool Function()? cancelled,
   }) {
     return _serialized('$bookId::${note.targetLang}', () async {
-      if (cancelled != null && cancelled()) return;
-      await _writeJsonAtomic(_noteFile(bookId, note.targetLang, note.noteId), note.toJson());
+      final startGen = _bookGens[bookId] ?? 0;
+      if ((cancelled != null && cancelled()) || startGen != (_bookGens[bookId] ?? 0)) return;
+      _writeJsonAtomicSync(_noteFile(bookId, note.targetLang, note.noteId), note.toJson());
     });
   }
 
@@ -181,9 +199,17 @@ class FileTranslationStore implements TranslationStore {
 
   @override
   Future<void> deleteBook(String bookId) async {
+    _bookGens[bookId] = (_bookGens[bookId] ?? 0) + 1;
+    final pending = [
+      for (final entry in _locks.entries)
+        if (entry.key.startsWith('$bookId::')) entry.value.catchError((Object _) {}),
+    ];
+    if (pending.isNotEmpty) {
+      await Future.wait(pending);
+    }
     final dir = Directory('${root.path}/books/$bookId/translations');
-    if (await dir.exists()) {
-      await dir.delete(recursive: true);
+    if (dir.existsSync()) {
+      dir.deleteSync(recursive: true);
     }
   }
 }

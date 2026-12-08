@@ -145,7 +145,11 @@ class GeminiTranslationEngine implements TranslationEngine {
       final blocks = <int, String>{};
       for (final item in payload['blocks']! as List<Object?>) {
         final m = item! as Map<String, Object?>;
-        blocks[m['id']! as int] = m['text']! as String;
+        final id = m['id']! as int;
+        if (blocks.containsKey(id)) {
+          throw FormatException('Duplicate block id $id in translation response');
+        }
+        blocks[id] = m['text']! as String;
       }
       final memoryRaw = payload['memoryDelta'] as Map<String, Object?>? ?? const {};
       final delta = TranslationMemoryDelta(

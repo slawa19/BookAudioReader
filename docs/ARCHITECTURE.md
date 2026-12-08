@@ -50,11 +50,11 @@ audio, book — none
 | `library` | the shelf: adding, deleting, book folders; the sole writer of position, book settings and spending; app settings (theme, size, speed, voice, model, interface language) | screens, the player |
 | `reader` | pagination, drawing a page, highlighting | narration, the network |
 | `tts` | the Gemini client, the voice profile, the fingerprint, splitting into segments, error classes, fake synthesis, the voice list and model prices | the player, files |
-| `translation` | the `TranslationEngine` port, Gemini/fake translation clients, `TranslationMemory`, sliding windows, markup escaping, validation, and disk translation store | Flutter, the player |
+| `translation` | the `TranslationEngine` port, Gemini/fake translation clients, `TranslationMemory`, sliding windows, markup escaping, validation, spoiler-free `RecapCoordinator`, quote helper/extraction, and disk translation/recap stores | Flutter, the player |
 | `audio` | the storage of segment and probe audio: write PCM, hand out a file, count and clear the space | Gemini, the book |
-| `playback` | the listening state, the synthesis queue, the voice probe, the link with the player and the media session, today's tariffs and spending by month | drawing |
-| `screens` | shelf, reading, table of contents, voice, settings; the interface strings (ARB, `lib/screens/l10n/`) | HTTP, formats |
-| `platform` | Android code: the audio encoder, receiving a file from another app | the app's logic |
+| `playback` | the listening state, the synthesis queue, chapter download retry budget & wake lock, quote audio cache resolver (`quotes_cache/`), the voice probe, the link with the player and the media session, today's tariffs and spending by month | drawing |
+| `screens` | shelf, reading (including `文A` translation & recap sheets), quote builder, table of contents, voice, settings; the interface strings (ARB, `lib/screens/l10n/`) | HTTP, formats |
+| `platform` | Android code: AAC/Opus/MP4 encoders (`AacAudioEncoder.kt`, `QuoteMediaExporter.kt`), `FileProvider` quote sharing, receiving a file from another app | the app's logic |
 | `app` | dependency assembly, routes, theme | — |
 
 - `book`, `tts`, and `translation` are pure Dart without Flutter.
@@ -156,17 +156,19 @@ An app folder inaccessible to other apps:
 
 ```
 books/<bookId>/
-  original.<ext>     the source file as added
-  book.json          the book model (section 3)
-  meta.json          title, author, character count, whether there is a cover: everything the shelf needs
-  state.json         reading position, listening place (5), the "finished" flag, the book's own voice, the time of
-                     adding and of last opening (absent: the book has not been opened)
+  original.<ext>                  the source file as added
+  book.json                       the book model (section 3)
+  meta.json                       title, author, character count, whether there is a cover: everything the shelf needs
+  state.json                      reading/listening place, per-book viewMode/narrationSource, the "finished" flag, voice, timestamps
   cover.jpg
   images/<imageId>
   audio/<fingerprint>.<extension>
+  quotes_cache/<fp>.<extension>   LRU-bounded custom/split quote clips (reuses audio/ for exact whole blocks)
+  translations/<lang>/            cached ch_<n>.json, memory.json (written atomically before chapter), notes/<hash>.json
+  recaps/<lang>.json              cached spoiler-free chapter summaries (valid only when endBlock <= currentBlock)
 samples/<fingerprint>.<extension>   the audio of voice probes (6.8), shared by all books
-usage.json           paid tokens by month and model
-tmp/                 unfinished things; cleaned at startup
+usage.json                        paid tokens by month and model
+tmp/                              unfinished things (including tmp/quotes/ and tmp/exports/); cleaned at startup
 ```
 
 - `bookId` is the first 12 characters of the sha256 of the source file. The same file is not added a second time but
@@ -187,9 +189,10 @@ tmp/                 unfinished things; cleaned at startup
   to the background write at once.
 - **Deleting a book and "Clear narration" do not wait for network requests.** They are carried out by
   `NarrationController`: if the affected book is being listened to, it changes the session number (state `idle`); it
-  forbids new work for the affected books, including "Download chapter"; it waits only for the disk writes in flight
-  and deletes at once. A Gemini response that arrives later for a deleted book or cleared narration: the spending is
-  recorded, the audio is discarded. "Clear narration" deletes `audio/` of all books and `samples/`.
+  forbids new work for the affected books, including "Download chapter"; it cancels in-flight translation/recap
+  requests and invalidates pending quote writes, waits only for the disk writes in flight and deletes at once. A Gemini
+  response that arrives later for a deleted book or cleared narration: the spending is recorded, the audio/translation
+  is discarded. "Clear narration" deletes `audio/` and `quotes_cache/` of all books and `samples/`.
 - App settings (voice, model, theme, font size, speed) are in the ordinary settings storage; the Gemini key is in the
   protected one (`flutter_secure_storage`).
 - **Android backup is turned off for the whole app**: `allowBackup="false"` and data extraction rules
@@ -684,8 +687,9 @@ A window-size change (split screen) recomputes the layout, the reading place is 
 
 ## 8. Screens and state
 
-- Routes: shelf → reading; over reading: the table of contents, text appearance, voice, speed, timer, footnote;
-  settings from the shelf. Transitions are 8.1.
+- Routes: shelf → reading; over reading: the table of contents, `文A` translation view/narration sheet,
+  spoiler-free "What came before?" recap sheet, text appearance, voice, speed, timer, footnote; quote card builder
+  (`QuoteBuilderScreen`) from custom selection or active player paragraph; settings from the shelf. Transitions are 8.1.
 - The screens' state is held by `_ShelfScreenState` and `ReaderScreenState`. `NarrationController` and `Library` live
   for the whole run of the app and are created in `app`.
 - Dependencies are passed into constructors. There is no code generation: reading and writing JSON for a few classes is

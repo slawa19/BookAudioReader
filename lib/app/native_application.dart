@@ -201,6 +201,14 @@ class NativeApplication extends AppAssembly {
       translator: translator,
       translationLanguage: currentTargetLang,
     );
+    final quoteAudio = FileQuoteAudioResolver(
+      root: library.root,
+      audio: audio,
+      encoder: audio.encoder,
+      engine: synthesis,
+      library: library,
+      clock: clock,
+    );
     this.player = player ?? JustAudioPlayer(beforePlay: () async => await _focus?.activateNarration() ?? false);
     this.samplePlayer =
         samplePlayer ?? JustAudioPlayer(beforePlay: () async => await _focus?.activateSample() ?? false);
@@ -216,6 +224,7 @@ class NativeApplication extends AppAssembly {
       translator: translator,
       recap: recap,
       translationLanguage: currentTargetLang,
+      quoteAudio: quoteAudio,
     );
     media = NarrationMediaHandler(
       controller: narration,
@@ -246,14 +255,7 @@ class NativeApplication extends AppAssembly {
       fakeTts: fakeTts,
       translator: translator,
       recap: recap,
-      quoteAudio: FileQuoteAudioResolver(
-        root: library.root,
-        audio: audio,
-        encoder: audio.encoder,
-        engine: synthesis,
-        library: library,
-        clock: clock,
-      ),
+      quoteAudio: quoteAudio,
       quoteExporter: DelegatingQuoteExporter(
         onExportMp4: ({
           required List<int> cardPngBytes,
@@ -460,8 +462,12 @@ class NativeApplication extends AppAssembly {
       }
       if (entry == null) {
         await _returnToShelf();
-      } else if (open || existing.contains(entry.id)) {
-        await _open(entry);
+      } else {
+        translator.restoreBook(entry.id);
+        recap.restoreBook(entry.id);
+        if (open || existing.contains(entry.id)) {
+          await _open(entry);
+        }
       }
     } catch (error) {
       _failure(error, incomingFile.name);

@@ -38,10 +38,20 @@ class FileChapterDownloads extends ChapterDownloads {
     queue.library.addListener(profileChanged);
     queue.audio.addListener(_refresh);
     _chapterSub = translator?.onChapterUpdated.listen((e) {
-      _cachedChapters.remove('${e.bookId}::${e.targetLang}::${e.chapterIndex}');
-      if (_task != null && _task!.bookId == e.bookId && _task!.chapter == e.chapterIndex) {
+      final key = _cacheKey(e.bookId, e.targetLang, e.chapterIndex);
+      _cachedChapters.remove(key);
+      _hydratedKeys.remove(key);
+      if (_task != null &&
+          !_translating &&
+          _task!.status == DownloadStatus.running &&
+          _task!.bookId == e.bookId &&
+          _task!.chapter == e.chapterIndex) {
         unawaited(_prepareAndRefresh());
       } else {
+        final targetBook = _cachedBookOrNull(e.bookId);
+        if (targetBook != null) {
+          unawaited(_hydrateChapter(targetBook, e.targetLang, e.chapterIndex));
+        }
         notifyListeners();
       }
     });
@@ -58,8 +68,12 @@ class FileChapterDownloads extends ChapterDownloads {
   final Duration maxSingleAttemptCharge;
   StreamSubscription<({String bookId, String targetLang, int chapterIndex})>? _chapterSub;
   final Map<String, ChapterTranslation> _cachedChapters = {};
+  final Set<String> _hydratedKeys = {};
+  final Set<String> _hydratingKeys = {};
   ChapterDownloadTask? _task;
   Book? _book;
+  NarrationSource? _taskSource;
+  String? _taskLang;
   SynthesisTask? _consumer;
   bool _foreground = true, _awake = false, _disposed = false;
   bool _translating = false;
@@ -110,12 +124,50 @@ class FileChapterDownloads extends ChapterDownloads {
     return chapterSegments(book.blocks.sublist(ch.firstBlock, ch.endBlock));
   }
 
+  Book? _cachedBookOrNull(String bookId) {
+    try {
+      return bookFor(bookId);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> _hydrateChapter(Book book, String lang, int chapter) async {
+    final tr = translator;
+    if (tr == null || _disposed) return;
+    final key = _cacheKey(book.id, lang, chapter);
+    if (!_hydratingKeys.add(key)) return;
+    try {
+      final loaded = await tr.store.loadChapter(
+        book.id,
+        chapter,
+        targetLang: lang,
+        parserVersion: book.parserVersion,
+      );
+      if (_disposed) return;
+      _hydratedKeys.add(key);
+      if (loaded != null) {
+        _cachedChapters[key] = loaded;
+      }
+      notifyListeners();
+    } finally {
+      _hydratingKeys.remove(key);
+    }
+  }
+
   bool _chapterReadyInTranslation(Book book, int chapter) {
     if (queue.library.bookNarrationSource(book.id) != NarrationSource.translation || translator == null) {
       return true;
     }
-    final cached = _cachedChapters[_cacheKey(book.id, _resolvedLang(book), chapter)];
-    if (cached == null) return false;
+    final lang = _resolvedLang(book);
+    final key = _cacheKey(book.id, lang, chapter);
+    final cached = _cachedChapters[key];
+    if (cached == null) {
+      if (!_hydratedKeys.contains(key) && !_hydratingKeys.contains(key)) {
+        unawaited(_hydrateChapter(book, lang, chapter));
+      }
+      return false;
+    }
     final ch = book.chapters[chapter];
     for (var i = ch.firstBlock; i < ch.endBlock; i++) {
       if (isTranslatableBlock(book.blocks[i]) && !cached.blocks.containsKey(i)) return false;
@@ -196,6 +248,8 @@ class FileChapterDownloads extends ChapterDownloads {
     _activeRetryTime = Duration.zero;
     _lastReadyChars = 0;
     _book = book;
+    _taskSource = queue.library.bookNarrationSource(book.id);
+    _taskLang = _taskSource == NarrationSource.translation ? _resolvedLang(book) : null;
     final ch = book.chapters[chapter];
     final baseSegments = _chapterReadyInTranslation(book, chapter)
         ? _segments(book, chapter)
@@ -219,6 +273,7 @@ class FileChapterDownloads extends ChapterDownloads {
   }
 
   Future<void> _prepareAndRefresh() async {
+    if (_translating) return;
     final t = _task;
     final book = _book;
     final tr = translator;
@@ -230,13 +285,18 @@ class FileChapterDownloads extends ChapterDownloads {
     try {
       final cached = await tr.translateChapterAhead(book, t.chapter, targetLang: lang);
       if (_disposed || gen != _taskGeneration || _task == null) return;
-      _cachedChapters[_cacheKey(book.id, lang, t.chapter)] = cached;
+      final key = _cacheKey(book.id, lang, t.chapter);
+      _cachedChapters[key] = cached;
+      _hydratedKeys.add(key);
       _translating = false;
       _refresh();
     } on TranslationError catch (e) {
       if (_disposed || gen != _taskGeneration || _task == null) return;
       _translating = false;
-      if (e.reason == TranslationErrorReason.cancelled) return;
+      if (e.reason == TranslationErrorReason.cancelled) {
+        stop();
+        return;
+      }
       _failed(TtsError(e.message, reason: switch (e.reason) {
         TranslationErrorReason.paymentRequired => TtsErrorReason.paymentRequired,
         TranslationErrorReason.modelNotFound => TtsErrorReason.modelNotFound,
@@ -367,7 +427,13 @@ class FileChapterDownloads extends ChapterDownloads {
   /// The same signal as in the fake implementation; the subscriptions cover the settings and the book's voice.
   void profileChanged() {
     final t = _task;
-    if (t != null && t.profile != profileFor(t.bookId)) {
+    if (t == null) {
+      notifyListeners();
+      return;
+    }
+    final source = queue.library.bookNarrationSource(t.bookId);
+    final lang = source == NarrationSource.translation ? _resolvedLang(bookFor(t.bookId)) : null;
+    if (t.profile != profileFor(t.bookId) || source != _taskSource || lang != _taskLang) {
       stop();
     } else {
       notifyListeners();
@@ -377,14 +443,17 @@ class FileChapterDownloads extends ChapterDownloads {
   @override
   void stop() {
     final prevBook = _book;
+    final prevSource = _taskSource;
     _taskGeneration++;
     _translating = false;
-    if (prevBook != null && queue.library.bookNarrationSource(prevBook.id) == NarrationSource.translation) {
+    if (prevBook != null && prevSource == NarrationSource.translation) {
       translator?.cancelBook(prevBook.id);
     }
     _detach();
     _task = null;
     _book = null;
+    _taskSource = null;
+    _taskLang = null;
     notifyListeners();
   }
 

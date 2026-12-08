@@ -26,6 +26,8 @@ class QuoteBuilderScreen extends StatefulWidget {
     this.translatedBlocks = const {},
     this.translatedSpeech = const {},
     this.targetLang,
+    this.spanIsTranslated = false,
+    this.fullBlockSpan = false,
   });
 
   final AppServices services;
@@ -34,6 +36,8 @@ class QuoteBuilderScreen extends StatefulWidget {
   final Map<int, Block> translatedBlocks;
   final Map<int, String> translatedSpeech;
   final String? targetLang;
+  final bool spanIsTranslated;
+  final bool fullBlockSpan;
 
   @override
   State<QuoteBuilderScreen> createState() => _QuoteBuilderScreenState();
@@ -56,6 +60,7 @@ class _QuoteBuilderScreenState extends State<QuoteBuilderScreen> {
   int? _secondaryTrimEnd;
 
   bool _busy = false;
+  bool _translating = false;
   String? _statusMessage;
   String? _error;
 
@@ -81,9 +86,24 @@ class _QuoteBuilderScreenState extends State<QuoteBuilderScreen> {
     }
   }
 
+  bool get _primaryUseTranslation =>
+      _bilingual ||
+      s.library.bookViewMode(book.id) == ViewMode.translation ||
+      _audioSource == NarrationSource.translation;
+
+  bool get _translationReady {
+    for (var b = _span.startBlock; b <= _span.endBlock && b < book.blocks.length; b++) {
+      final orig = book.blocks[b];
+      if (orig.isSpoken && orig.text.trim().isNotEmpty && !_translatedBlocks.containsKey(b)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   /// Combines selected block range into editable trim bounds `[0 .. totalLen]` for fine start/end trimming.
   List<({int blockIndex, int baseOffset, int length, Block block})> _primarySegments() {
-    final useTrans = _bilingual || s.library.bookViewMode(book.id) == ViewMode.translation || _audioSource == NarrationSource.translation;
+    final useTrans = _primaryUseTranslation;
     final out = <({int blockIndex, int baseOffset, int length, Block block})>[];
     var cursor = 0;
     for (var b = _span.startBlock; b <= _span.endBlock && b < book.blocks.length; b++) {
@@ -101,10 +121,44 @@ class _QuoteBuilderScreenState extends State<QuoteBuilderScreen> {
     if (segs.isEmpty) {
       _trimStart = 0;
       _trimEnd = 0;
+      _syncSecondaryPairing();
       return;
     }
     final first = segs.first;
     final last = segs.last;
+    if (widget.fullBlockSpan) {
+      _trimStart = 0;
+      _trimEnd = math.min(maxQuoteChars, _totalTrimLength(segs)).toDouble();
+      _syncSecondaryPairing();
+      return;
+    }
+    // Never reinterpret character offsets across languages; remap via bilingual pairing when languages differ.
+    if (_primaryUseTranslation != widget.spanIsTranslated) {
+      if (_span.startBlock == _span.endBlock && _translatedBlocks.containsKey(_span.startBlock)) {
+        final origText = book.blocks[_span.startBlock].text;
+        final transText = _translatedBlocks[_span.startBlock]!.text;
+        final paired = pairBilingualQuote(
+          primaryBlockText: widget.spanIsTranslated ? transText : origText,
+          startOffset: _span.startOffset,
+          endOffset: _span.endOffset,
+          secondaryBlockText: widget.spanIsTranslated ? origText : transText,
+        );
+        _trimStart = paired.start.toDouble();
+        _trimEnd = math.min(
+          paired.end.toDouble(),
+          (_trimStart + maxQuoteChars).clamp(0, _totalTrimLength(segs).toDouble()),
+        );
+      } else {
+        _trimStart = 0;
+        _trimEnd = math.min(maxQuoteChars, _totalTrimLength(segs)).toDouble();
+      }
+      if (_trimEnd <= _trimStart && _totalTrimLength(segs) > 0) {
+        _trimStart = 0;
+        _trimEnd = math.min(maxQuoteChars, _totalTrimLength(segs)).toDouble();
+      }
+      _syncSecondaryPairing();
+      return;
+    }
     final rawStart = _span.startBlock == first.blockIndex
         ? _span.startOffset.clamp(0, first.length)
         : 0;
@@ -153,11 +207,19 @@ class _QuoteBuilderScreenState extends State<QuoteBuilderScreen> {
       return;
     }
     final segs = _primarySegments();
-    if (segs.isEmpty) return;
+    if (segs.isEmpty) {
+      _secondaryTrimStart = null;
+      _secondaryTrimEnd = null;
+      return;
+    }
     final active = _activeSpanFromTrim(segs);
     final origText = book.blocks[active.startBlock].text;
     final transText = _translatedBlocks[active.startBlock]?.text;
-    if (transText == null || origText.isEmpty) return;
+    if (transText == null || origText.isEmpty) {
+      _secondaryTrimStart = null;
+      _secondaryTrimEnd = null;
+      return;
+    }
     final paired = pairBilingualQuote(
       primaryBlockText: transText,
       startOffset: active.startOffset,
@@ -170,11 +232,16 @@ class _QuoteBuilderScreenState extends State<QuoteBuilderScreen> {
 
   Future<void> _ensureParentTranslation() async {
     final tr = s.translator;
-    if (tr == null || !mounted) return;
+    if (tr == null || !mounted || _translating) return;
+    if (_translationReady) return;
     final lang = _resolvedLang(context);
-    for (var b = _span.startBlock; b <= _span.endBlock && b < book.blocks.length; b++) {
-      if (!book.blocks[b].isSpoken || _translatedBlocks.containsKey(b)) continue;
-      try {
+    setState(() {
+      _translating = true;
+      _error = null;
+    });
+    try {
+      for (var b = _span.startBlock; b <= _span.endBlock && b < book.blocks.length; b++) {
+        if (!book.blocks[b].isSpoken || _translatedBlocks.containsKey(b)) continue;
         final ch = await tr.ensureBlockTranslated(book, b, targetLang: lang, prefetchNextWindow: false);
         if (!mounted) return;
         setState(() {
@@ -191,10 +258,11 @@ class _QuoteBuilderScreenState extends State<QuoteBuilderScreen> {
           }
           _initTrimBounds();
         });
-      } catch (e) {
-        if (mounted) setState(() => _error = e.toString());
-        break;
       }
+    } catch (e) {
+      if (mounted) setState(() => _error = e.toString());
+    } finally {
+      if (mounted) setState(() => _translating = false);
     }
   }
 
@@ -213,7 +281,33 @@ class _QuoteBuilderScreenState extends State<QuoteBuilderScreen> {
     if (_audioSource == NarrationSource.translation) {
       return extracted.speechText;
     }
-    // Extract original language speech text for the matching block range.
+    // In Original view + Original audio, honor exact user selection offsets directly.
+    if (!_primaryUseTranslation) {
+      return extracted.speechText;
+    }
+    if (_bilingual && _secondaryTrimStart != null && _secondaryTrimEnd != null) {
+      final origLen = book.blocks[active.startBlock].text.length;
+      final sOff = _secondaryTrimStart!.clamp(0, origLen);
+      final eOff = _secondaryTrimEnd!.clamp(sOff, origLen);
+      return extractQuoteText(
+        book,
+        QuoteSpan(startBlock: active.startBlock, startOffset: sOff, endBlock: active.startBlock, endOffset: eOff),
+      ).speechText;
+    }
+    if (active.startBlock == active.endBlock && _translatedBlocks.containsKey(active.startBlock)) {
+      final origText = book.blocks[active.startBlock].text;
+      final transText = _translatedBlocks[active.startBlock]!.text;
+      final paired = pairBilingualQuote(
+        primaryBlockText: transText,
+        startOffset: active.startOffset,
+        endOffset: active.endOffset,
+        secondaryBlockText: origText,
+      );
+      return extractQuoteText(
+        book,
+        QuoteSpan(startBlock: active.startBlock, startOffset: paired.start, endBlock: active.startBlock, endOffset: paired.end),
+      ).speechText;
+    }
     return extractQuoteText(
       book,
       QuoteSpan(
@@ -241,7 +335,7 @@ class _QuoteBuilderScreenState extends State<QuoteBuilderScreen> {
   Future<void> _export({required bool asMp4, required ExtractedQuote quote, required QuoteSpan active}) async {
     final resolver = s.quoteAudio;
     final exporter = s.quoteExporter;
-    if (resolver == null || exporter == null || _busy) return;
+    if (resolver == null || exporter == null || _busy || (_primaryUseTranslation && !_translationReady)) return;
     setState(() {
       _busy = true;
       _error = null;
@@ -306,7 +400,9 @@ class _QuoteBuilderScreenState extends State<QuoteBuilderScreen> {
     final segs = _primarySegments();
     final totalLen = _totalTrimLength(segs);
     final activeSpan = _activeSpanFromTrim(segs);
-    final useTrans = _bilingual || s.library.bookViewMode(book.id) == ViewMode.translation || _audioSource == NarrationSource.translation;
+    final useTrans = _primaryUseTranslation;
+    final needsTranslation = useTrans && !_translationReady;
+    final needsTextTranslation = (_bilingual || s.library.bookViewMode(book.id) == ViewMode.translation) && !_translationReady;
     final extracted = extractQuoteText(
       book,
       activeSpan,
@@ -394,7 +490,10 @@ class _QuoteBuilderScreenState extends State<QuoteBuilderScreen> {
               Text(l10n.quoteBilingualToggle, style: theme.textTheme.labelSmall?.copyWith(color: scheme.onSurfaceVariant)),
               RangeSlider(
                 key: const Key('quote-secondary-trim-slider'),
-                values: RangeValues(_secondaryTrimStart!.toDouble(), _secondaryTrimEnd!.toDouble()),
+                values: RangeValues(
+                  _secondaryTrimStart!.clamp(0, origText.length).toDouble(),
+                  _secondaryTrimEnd!.clamp(_secondaryTrimStart!.clamp(0, origText.length), origText.length).toDouble(),
+                ),
                 min: 0,
                 max: origText.length.toDouble(),
                 onChanged: (v) => setState(() {
@@ -488,19 +587,19 @@ class _QuoteBuilderScreenState extends State<QuoteBuilderScreen> {
               Text(_error!, style: theme.textTheme.bodySmall?.copyWith(color: scheme.error)),
             ],
             const SizedBox(height: 16),
-            if (_busy) const LinearProgressIndicator(),
+            if (_busy || _translating) const LinearProgressIndicator(),
             const SizedBox(height: 8),
             ButtonPair(
               labels: [l10n.quoteExportVideo, l10n.quoteExportVoice],
               first: FilledButton.icon(
                 key: const Key('quote-export-mp4'),
-                onPressed: _busy || speech.isEmpty ? null : () => _export(asMp4: true, quote: extracted, active: activeSpan),
+                onPressed: _busy || speech.isEmpty || needsTranslation ? null : () => _export(asMp4: true, quote: extracted, active: activeSpan),
                 icon: const Icon(Icons.movie_creation_outlined),
                 label: Text(l10n.quoteExportVideo),
               ),
               second: FilledButton.tonalIcon(
                 key: const Key('quote-export-ogg'),
-                onPressed: _busy || speech.isEmpty ? null : () => _export(asMp4: false, quote: extracted, active: activeSpan),
+                onPressed: _busy || speech.isEmpty || needsTranslation ? null : () => _export(asMp4: false, quote: extracted, active: activeSpan),
                 icon: const Icon(Icons.graphic_eq_rounded),
                 label: Text(l10n.quoteExportVoice),
               ),
@@ -508,7 +607,7 @@ class _QuoteBuilderScreenState extends State<QuoteBuilderScreen> {
             const SizedBox(height: 8),
             OutlinedButton.icon(
               key: const Key('quote-export-md'),
-              onPressed: extracted.displayText.isEmpty ? null : () => _copyMarkdown(extracted, secondaryText),
+              onPressed: extracted.displayText.isEmpty || needsTextTranslation ? null : () => _copyMarkdown(extracted, secondaryText),
               icon: const Icon(Icons.code_rounded),
               label: Text(l10n.quoteExportMarkdown),
             ),

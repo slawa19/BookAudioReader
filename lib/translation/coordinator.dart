@@ -449,9 +449,10 @@ class TranslationCoordinator {
       );
       if (decoded.validation.ok) {
         final allowRefine = memory.styleCard.trim().isEmpty || (chapterIndex == 0 && blocks.first.index < 8);
+        // Use the window's end index conservatively so prefetched entries from later blocks never leak in spoilers.
         final added = memory.merge(
           response.memoryDelta,
-          firstSeenBlock: blocks.first.index,
+          firstSeenBlock: blocks.last.index,
           allowStyleRefinement: allowRefine,
         );
         await store.commitWindow(

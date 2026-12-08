@@ -407,6 +407,7 @@ class RecapCoordinator {
   final void Function(TranslationUsage usage, String model)? onUsage;
 
   final Map<String, int> _generations = {};
+  final Set<String> _deletedBooks = {};
 
   int _genOf(String bookId) => _generations[bookId] ?? 0;
 
@@ -415,8 +416,13 @@ class RecapCoordinator {
   }
 
   Future<void> deleteBook(String bookId) async {
+    _deletedBooks.add(bookId);
     cancelBook(bookId);
     await store.deleteBook(bookId);
+  }
+
+  void restoreBook(String bookId) {
+    _deletedBooks.remove(bookId);
   }
 
   Future<RecapResult> recapUpTo(
@@ -429,7 +435,7 @@ class RecapCoordinator {
   }) async {
     final safeBlock = currentBlock.clamp(0, book.blocks.length - 1);
     final gen = _genOf(book.id);
-    bool cancelled() => _genOf(book.id) != gen;
+    bool cancelled() => _genOf(book.id) != gen || _deletedBooks.contains(book.id);
 
     final doc = await store.loadRecap(
       book.id,

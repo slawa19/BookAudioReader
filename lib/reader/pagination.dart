@@ -106,7 +106,18 @@ class ChapterPagination extends ChangeNotifier {
   /// The end of a text block belongs to the next block. Empty images and dividers are visible places.
   (int, int) _place(int block, int offset) {
     block = block.clamp(0, _book.blocks.length - 1);
-    offset = offset.clamp(0, _primaryBlock(block).text.length);
+    final origLen = _book.blocks[block].text.length;
+    final primLen = _primaryBlock(block).text.length;
+    if (_bilingual && _translatedBlocks.containsKey(block)) {
+      if (offset < math.max(origLen, primLen)) {
+        return (block, 0);
+      }
+      offset = primLen;
+    } else if (_translatedBlocks.containsKey(block) && offset < origLen && offset >= primLen) {
+      offset = primLen > 0 ? primLen - 1 : 0;
+    } else {
+      offset = offset.clamp(0, primLen);
+    }
     while (block < _book.blocks.length) {
       final b = _primaryBlock(block);
       if (offset < b.text.length || (b.text.isEmpty && _visualEmpty(b))) return (block, offset);
@@ -520,8 +531,18 @@ class _Paginator {
         continue;
       }
       final heading = b.kind == BlockKind.heading;
-      final before = f.start > 0 ? 0.0 : heading ? _headingBefore(page.chapter, f.block, f.start)
-          : b.kind == BlockKind.image ? lh * 0.3
+      final isPairedPrimary = !f.secondary &&
+          f.start == 0 &&
+          bilingual &&
+          translatedBlocks.containsKey(f.block) &&
+          book.blocks[f.block].isSpoken &&
+          book.blocks[f.block].text.trim().isNotEmpty;
+      final before = (f.start > 0 || isPairedPrimary)
+          ? 0.0
+          : heading
+          ? _headingBefore(page.chapter, f.block, f.start)
+          : b.kind == BlockKind.image
+          ? lh * 0.3
           : _spacingBefore(f.block == ch.firstBlock ? null : _primary(f.block - 1).kind, b.kind);
       final after = f.end != b.text.length ? 0.0 : f.secondary ? lh * 0.2 : heading ? lh * 1.2 : b.kind == BlockKind.image ? lh * 0.6 : (bilingual && translatedBlocks.containsKey(f.block) ? lh * 0.4 : 0.0);
       // A small heading stays whole, as in the forward layout.

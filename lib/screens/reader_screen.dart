@@ -211,11 +211,28 @@ class ReaderScreenState extends State<ReaderScreen> {
     final viewMode = s.library.bookViewMode(book.id);
     if (viewMode == ViewMode.original) return;
     final lang = _effectiveTargetLang();
-    final blockIdx = (_layout != null ? _current.firstBlock : _anchor.block).clamp(0, book.blocks.length - 1);
-    final b = book.blocks[blockIdx];
-    final needsTranslation = b.text.trim().isNotEmpty && (b.isSpoken || b.kind == BlockKind.image) &&
-        !(_loadedTranslationLang == lang && _translatedBlocks.containsKey(blockIdx));
-    if (!needsTranslation) return;
+    int? blockIdx;
+    if (_layout != null) {
+      for (final f in _current.fragments) {
+        final blk = book.blocks[f.block];
+        final needs = blk.text.trim().isNotEmpty &&
+            (blk.isSpoken || blk.kind == BlockKind.image) &&
+            !(_loadedTranslationLang == lang && _translatedBlocks.containsKey(f.block));
+        if (needs) {
+          blockIdx = f.block;
+          break;
+        }
+      }
+    } else {
+      final candidate = _anchor.block.clamp(0, book.blocks.length - 1);
+      final blk = book.blocks[candidate];
+      if (blk.text.trim().isNotEmpty &&
+          (blk.isSpoken || blk.kind == BlockKind.image) &&
+          !(_loadedTranslationLang == lang && _translatedBlocks.containsKey(candidate))) {
+        blockIdx = candidate;
+      }
+    }
+    if (blockIdx == null) return;
     final flightKey = '$lang::${book.chapterOf(blockIdx)}::$blockIdx';
     if (_inFlightVisibleKey == flightKey) return;
     _inFlightVisibleKey = flightKey;
@@ -1019,7 +1036,11 @@ class ReaderScreenState extends State<ReaderScreen> {
     });
   }
 
-  Future<void> _openQuoteBuilderForSpan(QuoteSpan span) async {
+  Future<void> _openQuoteBuilderForSpan(
+    QuoteSpan span, {
+    bool spanIsTranslated = false,
+    bool fullBlockSpan = false,
+  }) async {
     _clearSelection();
     final lang = _effectiveTargetLang();
     await _push<void>(
@@ -1030,6 +1051,8 @@ class ReaderScreenState extends State<ReaderScreen> {
         translatedBlocks: _translatedBlocks,
         translatedSpeech: _translatedSpeech,
         targetLang: lang,
+        spanIsTranslated: spanIsTranslated,
+        fullBlockSpan: fullBlockSpan,
       ),
     );
   }
@@ -1446,13 +1469,14 @@ class ReaderScreenState extends State<ReaderScreen> {
                       ? null
                       : () {
                           final b = narration.block!;
-                          final text = (s.library.bookViewMode(book.id) != ViewMode.original
-                                  ? _translatedBlocks[b]
-                                  : null) ??
-                              book.blocks[b];
+                          final isTrans = s.library.bookViewMode(book.id) != ViewMode.original &&
+                              _translatedBlocks.containsKey(b);
+                          final text = (isTrans ? _translatedBlocks[b] : null) ?? book.blocks[b];
                           unawaited(
                             _openQuoteBuilderForSpan(
                               QuoteSpan(startBlock: b, startOffset: 0, endBlock: b, endOffset: text.text.length),
+                              spanIsTranslated: isTrans,
+                              fullBlockSpan: true,
                             ),
                           );
                         },
@@ -1514,8 +1538,14 @@ class ReaderScreenState extends State<ReaderScreen> {
   List<Widget> _quoteHandles(BuildContext context, Size area) {
     final sel = _quoteSelection;
     if (sel == null) return const [];
-    final startFrags = _current.fragments.where((f) => f.block == sel.startBlock && !f.secondary).toList();
-    final endFrags = _current.fragments.where((f) => f.block == sel.endBlock && !f.secondary).toList();
+    var startFrags = _current.fragments.where((f) => f.block == sel.startBlock && !f.secondary).toList();
+    if (startFrags.isEmpty) {
+      startFrags = _current.fragments.where((f) => f.block == sel.startBlock).toList();
+    }
+    var endFrags = _current.fragments.where((f) => f.block == sel.endBlock && !f.secondary).toList();
+    if (endFrags.isEmpty) {
+      endFrags = _current.fragments.where((f) => f.block == sel.endBlock).toList();
+    }
     if (startFrags.isEmpty || endFrags.isEmpty) return const [];
     final scheme = Theme.of(context).colorScheme;
     const handleSize = 28.0;
@@ -1616,7 +1646,11 @@ class ReaderScreenState extends State<ReaderScreen> {
                   shadowColor: Theme.of(context).colorScheme.shadow,
                   padding: const EdgeInsets.symmetric(horizontal: 10),
                 ),
-                onPressed: () => unawaited(_openQuoteBuilderForSpan(span)),
+                onPressed: () {
+                  final isTrans = s.library.bookViewMode(book.id) != ViewMode.original &&
+                      _translatedBlocks.containsKey(span.startBlock);
+                  unawaited(_openQuoteBuilderForSpan(span, spanIsTranslated: isTrans));
+                },
                 icon: const Icon(Icons.format_quote_rounded, size: 18),
                 label: Text(context.l10n.audioQuote),
               ),

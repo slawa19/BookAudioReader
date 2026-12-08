@@ -29,13 +29,14 @@ class DecodedWindowResult {
 
 final _cjkPattern = RegExp(r'[\u3040-\u30FF\u4E00-\u9FFF\uAC00-\uD7AF]');
 final _noteMarkerPattern = RegExp(r'\[\[N_[^\]\s]+\]\]');
+final _htmlEntityPattern = RegExp(r'&#\d+;');
 final _numberPattern = RegExp(r'\d+(?:[ \u00A0.,]\d+)*');
 
 bool _hasCjk(String text) => _cjkPattern.hasMatch(text);
 
 /// Normalizes locale-formatted numbers (`1,250.5`, `1 250,5`, `1.250,50`) for comparison across languages.
 List<String> extractNormalizedMultiDigitNumbers(String text) {
-  final stripped = text.replaceAll(_noteMarkerPattern, ' ');
+  final stripped = text.replaceAll(_noteMarkerPattern, ' ').replaceAll(_htmlEntityPattern, ' ');
   final out = <String>[];
   for (final m in _numberPattern.allMatches(stripped)) {
     final raw = m.group(0)!.trim();
