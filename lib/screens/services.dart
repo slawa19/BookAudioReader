@@ -5,6 +5,7 @@ import '../library/library.dart';
 import '../library/settings.dart';
 import '../playback/chapter_download.dart';
 import '../playback/narration.dart';
+import '../playback/quote_audio.dart';
 import '../playback/tariffs.dart';
 import '../playback/voice_sample.dart';
 import '../translation/coordinator.dart';
@@ -32,6 +33,8 @@ class AppServices {
     this.fakeTts = false,
     this.translator,
     this.recap,
+    this.quoteAudio,
+    this.quoteExporter,
     this.translationLanguage,
   });
 
@@ -45,6 +48,8 @@ class AppServices {
   final bool fakeTts;
   final TranslationCoordinator? translator;
   final RecapCoordinator? recap;
+  final QuoteAudioResolver? quoteAudio;
+  final QuoteExporter? quoteExporter;
   final String Function()? translationLanguage;
 
   String effectiveTranslationLanguage(String interfaceLanguageCode) =>

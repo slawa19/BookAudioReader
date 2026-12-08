@@ -131,6 +131,7 @@ class FileAudioStore extends AudioStore {
     _component(bookId);
     _bookGenerations[bookId] = (_bookGenerations[bookId] ?? 0) + 1;
     _delete(_audio(bookId));
+    _delete(Directory('${_book(bookId).path}/quotes_cache'));
     notifyListeners();
   }
 
@@ -139,6 +140,7 @@ class FileAudioStore extends AudioStore {
     _generation++;
     for (final book in _books) {
       _delete(Directory('${book.path}/audio'));
+      _delete(Directory('${book.path}/quotes_cache'));
     }
     _delete(_audio(null));
     notifyListeners();

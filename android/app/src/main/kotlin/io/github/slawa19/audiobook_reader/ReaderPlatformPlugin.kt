@@ -13,6 +13,7 @@ class ReaderPlatformPlugin : FlutterPlugin, ActivityAware {
     lateinit var incomingFiles: IncomingFilesChannel
         private set
     private lateinit var audioEncoder: AudioEncoderChannel
+    private lateinit var quoteExport: QuoteExportChannel
     private lateinit var links: MethodChannel
     private lateinit var mediaService: MediaServiceChannel
     private lateinit var notificationPermission: NotificationPermissionChannel
@@ -29,6 +30,7 @@ class ReaderPlatformPlugin : FlutterPlugin, ActivityAware {
         val context = binding.applicationContext
         incomingFiles = IncomingFilesChannel(context, binding.binaryMessenger)
         audioEncoder = AudioEncoderChannel(binding.binaryMessenger)
+        quoteExport = QuoteExportChannel(context, binding.binaryMessenger)
         mediaService = MediaServiceChannel(context, binding.binaryMessenger)
         notificationPermission = NotificationPermissionChannel(context, binding.binaryMessenger)
         screenAwake = MethodChannel(binding.binaryMessenger, "audiobook_reader/screen_awake")
@@ -79,6 +81,7 @@ class ReaderPlatformPlugin : FlutterPlugin, ActivityAware {
     override fun onDetachedFromEngine(binding: FlutterPlugin.FlutterPluginBinding) {
         incomingFiles.close()
         audioEncoder.close()
+        quoteExport.close()
         links.setMethodCallHandler(null)
         mediaService.close()
         notificationPermission.close()

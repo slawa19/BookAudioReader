@@ -668,4 +668,63 @@ class AppLocalizationsPl extends AppLocalizations {
 
   @override
   String get langPt => 'Português';
+
+  @override
+  String get audioQuote => 'Cytat audio';
+
+  @override
+  String get quoteBuilderTitle => 'Kreator cytatu';
+
+  @override
+  String get quoteWatermark => 'Utworzono w Book AudioReader';
+
+  @override
+  String get quoteThemeCover => 'Okładka';
+
+  @override
+  String get quoteThemePaper => 'Papier';
+
+  @override
+  String get quoteThemeIndigo => 'Nocny indygo';
+
+  @override
+  String get quoteFormatVertical => '9:16 Relacja';
+
+  @override
+  String get quoteFormatPortrait => '4:5 Post';
+
+  @override
+  String get quoteFormatSquare => '1:1 Kwadrat';
+
+  @override
+  String get quoteExportVideo => 'Wideo MP4';
+
+  @override
+  String get quoteExportVoice => 'Wiadomość głosowa';
+
+  @override
+  String get quoteExportMarkdown => 'Kopiuj Markdown';
+
+  @override
+  String get quoteCopied => 'Skopiowano cytat Markdown';
+
+  @override
+  String get quoteTrimStart => 'Początek';
+
+  @override
+  String get quoteTrimEnd => 'Koniec';
+
+  @override
+  String get quoteBilingualToggle => 'Cytat dwujęzyczny';
+
+  @override
+  String quoteCharCount(int count) {
+    return '$count / 1000 znaków';
+  }
+
+  @override
+  String get quoteAudioCached => 'Dźwięk z książki (bez dopłaty)';
+
+  @override
+  String get quoteAudioCustom => 'Własny fragment — osobny klip';
 }

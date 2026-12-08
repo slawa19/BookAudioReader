@@ -27,6 +27,9 @@ class PageColors {
   final Color rule;
 }
 
+/// Selected character range inside the rendered book (`startBlock`, `startOffset` to `endBlock`, `endOffset`).
+typedef PageTextSelection = ({int startBlock, int startOffset, int endBlock, int endOffset});
+
 /// One book page: block pieces at precomputed places. Decides nothing itself.
 class BookPage extends StatelessWidget {
   const BookPage({
@@ -38,6 +41,7 @@ class BookPage extends StatelessWidget {
     required this.imageFor,
     this.highlightBlocks = const {},
     this.translatedBlocks = const {},
+    this.textSelection,
   });
 
   final Book book;
@@ -47,18 +51,59 @@ class BookPage extends StatelessWidget {
   final ImageProvider Function(String imageId) imageFor;
   final Set<int> highlightBlocks;
   final Map<int, Block> translatedBlocks;
+  final PageTextSelection? textSelection;
 
   @override
   Widget build(BuildContext context) {
     // The default style is reset: otherwise the text would inherit, for example, the Material theme's letter spacing,
     // and lines would wrap not where the pagination counted them.
-    return DefaultTextStyle(style: const TextStyle(), child: _stack());
+    return LayoutBuilder(
+      builder: (context, constraints) => DefaultTextStyle(
+        style: const TextStyle(),
+        child: _stack(constraints.maxWidth),
+      ),
+    );
   }
 
-  Widget _stack() {
+  Widget _stack(double columnWidth) {
+    final selBoxes = <Rect>[];
+    final sel = textSelection;
+    if (sel != null) {
+      for (final f in page.fragments) {
+        if (f.secondary || f.isImage) continue;
+        final block = translatedBlocks[f.block] ?? book.blocks[f.block];
+        if (block.kind == BlockKind.separator) continue;
+        if (f.block < sel.startBlock || f.block > sel.endBlock) continue;
+        final s = f.block == sel.startBlock ? math.max(f.start, sel.startOffset) : f.start;
+        final e = f.block == sel.endBlock ? math.min(f.end, sel.endOffset) : f.end;
+        if (e <= s) continue;
+        final tp = piecePainter(style, block, f.start, f.end, width: columnWidth);
+        final shift = hasIndent(block, f.start) ? 1 : 0;
+        final inset = fragmentInset(style, block);
+        for (final box in tp.getBoxesForSelection(
+          TextSelection(baseOffset: s - f.start + shift, extentOffset: e - f.start + shift),
+        )) {
+          selBoxes.add(box.toRect().shift(Offset(inset, f.top)));
+        }
+        tp.dispose();
+      }
+    }
     return Stack(
       clipBehavior: Clip.none,
       children: [
+        for (final r in selBoxes)
+          Positioned(
+            left: r.left,
+            top: r.top,
+            width: math.max(4, r.width),
+            height: r.height,
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                color: colors.accent.withValues(alpha: 0.24),
+                borderRadius: BorderRadius.circular(3),
+              ),
+            ),
+          ),
         for (final f in page.fragments)
           if (highlightBlocks.contains(f.block) && !f.isImage)
             Positioned(
@@ -68,7 +113,12 @@ class BookPage extends StatelessWidget {
               left: -8,
               right: -8,
               child: DecoratedBox(
-                decoration: BoxDecoration(color: colors.highlight, borderRadius: BorderRadius.circular(8)),
+                decoration: BoxDecoration(
+                  color: sel != null && !f.secondary && f.block >= sel.startBlock && f.block <= sel.endBlock
+                      ? const Color(0x00000000)
+                      : colors.highlight,
+                  borderRadius: BorderRadius.circular(8),
+                ),
               ),
             ),
         for (final f in page.fragments)
@@ -210,4 +260,31 @@ PageHit hitTestPage({
     tp.dispose();
   }
   return best ?? PageHit(block: block);
+}
+
+/// Resolves exact character offset under local point [p] for custom quote selection handles (Spec 004, FR-7).
+({int block, int offset})? textOffsetAt({
+  required Book book,
+  required BookPageLayout page,
+  required PageStyle style,
+  required double columnWidth,
+  required Offset p,
+  Map<int, Block> translatedBlocks = const {},
+}) {
+  for (final f in page.fragments) {
+    if (f.secondary || f.isImage) continue;
+    final b = translatedBlocks[f.block] ?? book.blocks[f.block];
+    if (b.kind == BlockKind.separator || !b.isSpoken) continue;
+    if (p.dy < f.top - 8 || p.dy > f.top + f.height + 8) continue;
+    final tp = piecePainter(style, b, f.start, f.end, width: columnWidth);
+    final shift = hasIndent(b, f.start) ? 1 : 0;
+    final inset = fragmentInset(style, b);
+    final pos = tp.getPositionForOffset(
+      Offset((p.dx - inset).clamp(0, columnWidth), (p.dy - f.top).clamp(0, f.height)),
+    );
+    tp.dispose();
+    final off = (f.start + pos.offset - shift).clamp(f.start, f.end);
+    return (block: f.block, offset: off);
+  }
+  return null;
 }

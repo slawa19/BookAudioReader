@@ -542,7 +542,8 @@ class FileNarrationController extends NarrationController {
     }
     queue.invalidateBook(_book!.id);
     translator?.cancelBook(_book!.id);
-    _begin(_book!, ReadingPosition(_start!.block, 0), _intent);
+    final sameText = nextSource == _narrationSource && nextLang == _targetLang;
+    _begin(_book!, sameText ? _start! : ReadingPosition(_start!.block, 0), _intent);
   }
 
   int get _boundary {

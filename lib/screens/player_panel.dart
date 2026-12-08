@@ -28,6 +28,7 @@ class PlayerPanel extends StatelessWidget {
     required this.onPlay,
     required this.onPrevious,
     required this.onNext,
+    this.onQuote,
     this.header,
     this.download,
     required this.bottomInset,
@@ -58,6 +59,7 @@ class PlayerPanel extends StatelessWidget {
   final VoidCallback onPlay;
   final VoidCallback onPrevious;
   final VoidCallback onNext;
+  final VoidCallback? onQuote;
 
   /// The book slider when the reading panels are shown (FR-R5: available during listening too).
   final Widget? header;
@@ -106,6 +108,7 @@ class PlayerPanel extends StatelessWidget {
         onPlay: onPlay,
         onPrevious: onPrevious,
         onNext: onNext,
+        onQuote: onQuote,
       );
     }
     final body = Padding(
@@ -153,6 +156,7 @@ class _Controls extends StatelessWidget {
     required this.onPlay,
     required this.onPrevious,
     required this.onNext,
+    this.onQuote,
   });
 
   final NarrationController narration;
@@ -166,6 +170,7 @@ class _Controls extends StatelessWidget {
   final VoidCallback onPlay;
   final VoidCallback onPrevious;
   final VoidCallback onNext;
+  final VoidCallback? onQuote;
 
   @override
   Widget build(BuildContext context) {
@@ -205,12 +210,21 @@ class _Controls extends StatelessWidget {
                   style: theme.textTheme.labelSmall?.copyWith(color: scheme.onSurface),
                 ),
               ) : const SizedBox()),
-              SizedBox(width: 48, height: 48, child: following ? null : IconButton(
-                key: const Key('to-reading-place'),
-                tooltip: l10n.toReadingPlace,
-                icon: const Icon(Icons.my_location_rounded),
-                onPressed: onBackToReading,
-              )),
+              SizedBox(width: 48, height: 48, child: following
+                  ? (onQuote != null && narration.block != null
+                      ? IconButton(
+                          key: const Key('player-quote-btn'),
+                          tooltip: l10n.audioQuote,
+                          icon: const Icon(Icons.format_quote_rounded),
+                          onPressed: onQuote,
+                        )
+                      : null)
+                  : IconButton(
+                      key: const Key('to-reading-place'),
+                      tooltip: l10n.toReadingPlace,
+                      icon: const Icon(Icons.my_location_rounded),
+                      onPressed: onBackToReading,
+                    )),
               SizedBox(width: 48, height: 48, child: IconButton(
                 key: const Key('player-close'), tooltip: l10n.close,
                 icon: const Icon(Icons.close_rounded), onPressed: onClose)),

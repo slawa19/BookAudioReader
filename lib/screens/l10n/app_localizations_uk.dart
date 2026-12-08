@@ -668,4 +668,63 @@ class AppLocalizationsUk extends AppLocalizations {
 
   @override
   String get langPt => 'Português';
+
+  @override
+  String get audioQuote => 'Аудіоцитата';
+
+  @override
+  String get quoteBuilderTitle => 'Конструктор цитати';
+
+  @override
+  String get quoteWatermark => 'Створено в Book AudioReader';
+
+  @override
+  String get quoteThemeCover => 'Обкладинка';
+
+  @override
+  String get quoteThemePaper => 'Папір';
+
+  @override
+  String get quoteThemeIndigo => 'Нічний індиго';
+
+  @override
+  String get quoteFormatVertical => '9:16 Історія';
+
+  @override
+  String get quoteFormatPortrait => '4:5 Пост';
+
+  @override
+  String get quoteFormatSquare => '1:1 Квадрат';
+
+  @override
+  String get quoteExportVideo => 'Відео MP4';
+
+  @override
+  String get quoteExportVoice => 'Голосове для Telegram';
+
+  @override
+  String get quoteExportMarkdown => 'Копіювати Markdown';
+
+  @override
+  String get quoteCopied => 'Цитату скопійовано в Markdown';
+
+  @override
+  String get quoteTrimStart => 'Початок';
+
+  @override
+  String get quoteTrimEnd => 'Кінець';
+
+  @override
+  String get quoteBilingualToggle => 'Двомовна цитата';
+
+  @override
+  String quoteCharCount(int count) {
+    return '$count / 1000 симв.';
+  }
+
+  @override
+  String get quoteAudioCached => 'Готовий звук з книги (0 витрат)';
+
+  @override
+  String get quoteAudioCustom => 'Обрано межу — звук створюється окремо';
 }

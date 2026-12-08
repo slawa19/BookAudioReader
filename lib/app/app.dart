@@ -8,6 +8,7 @@ import '../library/fake_library.dart';
 import '../library/settings.dart';
 import '../playback/chapter_download.dart';
 import '../playback/fake_narration.dart';
+import '../playback/quote_audio.dart';
 import '../playback/tariffs.dart';
 import '../playback/voice_sample.dart';
 import '../screens/common.dart';
@@ -51,6 +52,8 @@ class Prototype extends AppAssembly {
     required this.tariffs,
     required this.translator,
     required this.recap,
+    required this.quoteAudio,
+    required this.quoteExporter,
   });
 
   final FakeLibrary library;
@@ -63,6 +66,8 @@ class Prototype extends AppAssembly {
   final Tariffs tariffs;
   final TranslationCoordinator translator;
   final RecapCoordinator recap;
+  final FakeQuoteAudioResolver quoteAudio;
+  final FakeQuoteExporter quoteExporter;
   @override
   late final AppServices services;
 
@@ -98,6 +103,8 @@ class Prototype extends AppAssembly {
       engine: FakeRecapEngine(),
       store: MemoryRecapStore(),
     );
+    final quoteAudio = FakeQuoteAudioResolver(audio: audio);
+    final quoteExporter = FakeQuoteExporter();
     final p = Prototype._(
       library: library,
       settings: settings,
@@ -116,6 +123,8 @@ class Prototype extends AppAssembly {
       tariffs: tariffs,
       translator: translator,
       recap: recap,
+      quoteAudio: quoteAudio,
+      quoteExporter: quoteExporter,
     );
     p.services = AppServices(
       library: library,
@@ -127,6 +136,8 @@ class Prototype extends AppAssembly {
       tariffs: tariffs,
       translator: translator,
       recap: recap,
+      quoteAudio: quoteAudio,
+      quoteExporter: quoteExporter,
       translationLanguage: () {
         final iface = resolveLocale(
           settings.language == null ? WidgetsBinding.instance.platformDispatcher.locales : [Locale(settings.language!)],

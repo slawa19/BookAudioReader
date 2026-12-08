@@ -20,14 +20,17 @@ import '../platform/secret_store.dart';
 import '../platform/audio_encoder.dart';
 import '../platform/external_links.dart';
 import '../platform/notification_permission.dart';
+import '../platform/quote_exporter.dart';
 import '../playback/file_chapter_download.dart';
 import '../playback/clock.dart';
 import '../playback/controller.dart';
+import '../playback/file_quote_audio.dart';
 import '../playback/file_voice_sample.dart';
 import '../playback/just_audio_player.dart';
 import '../playback/media_session.dart';
 import '../playback/player.dart';
 import '../playback/notification_prompt.dart';
+import '../playback/quote_audio.dart';
 import '../playback/screen_awake.dart';
 import '../playback/synthesis_queue.dart';
 import '../playback/tariffs.dart';
@@ -243,6 +246,47 @@ class NativeApplication extends AppAssembly {
       fakeTts: fakeTts,
       translator: translator,
       recap: recap,
+      quoteAudio: FileQuoteAudioResolver(
+        root: library.root,
+        audio: audio,
+        encoder: audio.encoder,
+        engine: synthesis,
+        library: library,
+        clock: clock,
+      ),
+      quoteExporter: DelegatingQuoteExporter(
+        onExportMp4: ({
+          required List<int> cardPngBytes,
+          required String audioPath,
+          required String outputName,
+          required int width,
+          required int height,
+          required int accentColor,
+        }) async {
+          final tmpDir = Directory('${library.root.path}/tmp/quotes_card');
+          await tmpDir.create(recursive: true);
+          final cardFile = File('${tmpDir.path}/card_${DateTime.now().microsecondsSinceEpoch}.png');
+          try {
+            await cardFile.writeAsBytes(cardPngBytes, flush: true);
+            return await AndroidQuoteExporter().exportMp4(
+              cardPngPath: cardFile.path,
+              audioPath: audioPath,
+              outputName: outputName,
+              width: width,
+              height: height,
+              accentColor: accentColor,
+            );
+          } finally {
+            if (await cardFile.exists()) await cardFile.delete();
+          }
+        },
+        onExportOggOpus: ({required String audioPath, required String outputName}) =>
+            AndroidQuoteExporter().exportOggOpus(audioPath: audioPath, outputName: outputName),
+        onShareFile: ({required String path, required String mimeType, String subject = ''}) =>
+            AndroidQuoteExporter().shareFile(path: path, mimeType: mimeType, subject: subject),
+        onShareText: ({required String text, String subject = ''}) =>
+            AndroidQuoteExporter().shareText(text: text, subject: subject),
+      ),
       translationLanguage: currentTargetLang,
       themePreviews: {
         for (final c in ThemeChoice.values)

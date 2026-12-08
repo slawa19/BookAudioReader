@@ -513,5 +513,31 @@
   "langEs": "Español",
   "langFr": "Français",
   "langIt": "Italiano",
-  "langPt": "Português"
+  "langPt": "Português",
+  "audioQuote": "Аудиоцитата",
+  "quoteBuilderTitle": "Конструктор цитаты",
+  "quoteWatermark": "Создано с помощью Book AudioReader",
+  "quoteThemeCover": "Обложка",
+  "quoteThemePaper": "Бумага",
+  "quoteThemeIndigo": "Ночь",
+  "quoteFormatVertical": "9:16 Сторис",
+  "quoteFormatPortrait": "4:5 Пост",
+  "quoteFormatSquare": "1:1 Квадрат",
+  "quoteExportVideo": "Видео MP4",
+  "quoteExportVoice": "Войс для Telegram",
+  "quoteExportMarkdown": "Скопировать Markdown",
+  "quoteCopied": "Цитата скопирована в Markdown",
+  "quoteTrimStart": "Начало",
+  "quoteTrimEnd": "Конец",
+  "quoteBilingualToggle": "Двуязычная цитата",
+  "quoteCharCount": "{count} / 1000 симв.",
+  "@quoteCharCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "quoteAudioCached": "Готовый звук из книги (0 списаний)",
+  "quoteAudioCustom": "Выбрана своя граница — звук создаётся отдельно"
 }

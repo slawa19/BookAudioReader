@@ -1099,6 +1099,120 @@ abstract class AppLocalizations {
   /// In ru, this message translates to:
   /// **'Português'**
   String get langPt;
+
+  /// No description provided for @audioQuote.
+  ///
+  /// In ru, this message translates to:
+  /// **'Аудиоцитата'**
+  String get audioQuote;
+
+  /// No description provided for @quoteBuilderTitle.
+  ///
+  /// In ru, this message translates to:
+  /// **'Конструктор цитаты'**
+  String get quoteBuilderTitle;
+
+  /// No description provided for @quoteWatermark.
+  ///
+  /// In ru, this message translates to:
+  /// **'Создано с помощью Book AudioReader'**
+  String get quoteWatermark;
+
+  /// No description provided for @quoteThemeCover.
+  ///
+  /// In ru, this message translates to:
+  /// **'Обложка'**
+  String get quoteThemeCover;
+
+  /// No description provided for @quoteThemePaper.
+  ///
+  /// In ru, this message translates to:
+  /// **'Бумага'**
+  String get quoteThemePaper;
+
+  /// No description provided for @quoteThemeIndigo.
+  ///
+  /// In ru, this message translates to:
+  /// **'Ночь'**
+  String get quoteThemeIndigo;
+
+  /// No description provided for @quoteFormatVertical.
+  ///
+  /// In ru, this message translates to:
+  /// **'9:16 Сторис'**
+  String get quoteFormatVertical;
+
+  /// No description provided for @quoteFormatPortrait.
+  ///
+  /// In ru, this message translates to:
+  /// **'4:5 Пост'**
+  String get quoteFormatPortrait;
+
+  /// No description provided for @quoteFormatSquare.
+  ///
+  /// In ru, this message translates to:
+  /// **'1:1 Квадрат'**
+  String get quoteFormatSquare;
+
+  /// No description provided for @quoteExportVideo.
+  ///
+  /// In ru, this message translates to:
+  /// **'Видео MP4'**
+  String get quoteExportVideo;
+
+  /// No description provided for @quoteExportVoice.
+  ///
+  /// In ru, this message translates to:
+  /// **'Войс для Telegram'**
+  String get quoteExportVoice;
+
+  /// No description provided for @quoteExportMarkdown.
+  ///
+  /// In ru, this message translates to:
+  /// **'Скопировать Markdown'**
+  String get quoteExportMarkdown;
+
+  /// No description provided for @quoteCopied.
+  ///
+  /// In ru, this message translates to:
+  /// **'Цитата скопирована в Markdown'**
+  String get quoteCopied;
+
+  /// No description provided for @quoteTrimStart.
+  ///
+  /// In ru, this message translates to:
+  /// **'Начало'**
+  String get quoteTrimStart;
+
+  /// No description provided for @quoteTrimEnd.
+  ///
+  /// In ru, this message translates to:
+  /// **'Конец'**
+  String get quoteTrimEnd;
+
+  /// No description provided for @quoteBilingualToggle.
+  ///
+  /// In ru, this message translates to:
+  /// **'Двуязычная цитата'**
+  String get quoteBilingualToggle;
+
+  /// No description provided for @quoteCharCount.
+  ///
+  /// In ru, this message translates to:
+  /// **'{count} / 1000 симв.'**
+  String quoteCharCount(int count);
+
+  /// No description provided for @quoteAudioCached.
+  ///
+  /// In ru, this message translates to:
+  /// **'Готовый звук из книги (0 списаний)'**
+  String get quoteAudioCached;
+
+  /// No description provided for @quoteAudioCustom.
+  ///
+  /// In ru, this message translates to:
+  /// **'Выбрана своя граница — звук создаётся отдельно'**
+  String get quoteAudioCustom;
 }
 
 class _AppLocalizationsDelegate

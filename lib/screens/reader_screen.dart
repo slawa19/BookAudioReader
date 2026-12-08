@@ -12,8 +12,10 @@ import '../playback/narration.dart';
 import '../reader/book_page.dart';
 import '../reader/page_style.dart';
 import '../reader/pagination.dart';
+import '../translation/quotes.dart';
 import 'common.dart';
 import 'player_panel.dart';
+import 'quote_builder_screen.dart';
 import 'reader_sheets.dart';
 import 'services.dart';
 import 'settings_screen.dart';
@@ -59,11 +61,13 @@ class ReaderScreenState extends State<ReaderScreen> {
   int _panelsVersion = 0;
   bool _following = true;
   int? _selectedBlock;
+  PageTextSelection? _quoteSelection;
   double? _sliderDrag;
   NarrationState _lastState = NarrationState.idle;
-  /// The layout holds its key across unchanged rebuilds.
+  /// Translated blocks & speech texts loaded on demand.
   StreamSubscription<({String bookId, String targetLang, int chapterIndex})>? _translationSub;
   Map<int, Block> _translatedBlocks = const {};
+  Map<int, String> _translatedSpeech = const {};
   String _loadedTranslationLang = '';
   int _translationRevision = 0;
   bool _translatingVisible = false;
@@ -167,6 +171,7 @@ class ReaderScreenState extends State<ReaderScreen> {
     if (viewMode == ViewMode.original) return;
     final lang = _effectiveTargetLang();
     final map = <int, Block>{};
+    final speechMap = <int, String>{};
     for (var c = 0; c < book.chapters.length; c++) {
       final ch = await tr.store.loadChapter(
         book.id,
@@ -184,12 +189,14 @@ class ReaderScreenState extends State<ReaderScreen> {
           spans: entry.value.spans,
           imageId: orig.imageId,
         );
+        speechMap[entry.key] = entry.value.speechText;
       }
     }
     if (!mounted) return;
     setState(() {
       _loadedTranslationLang = lang;
       _translatedBlocks = map;
+      _translatedSpeech = speechMap;
       _translationRevision++;
       _translationError = null;
     });
@@ -718,6 +725,7 @@ class ReaderScreenState extends State<ReaderScreen> {
       // The paragraph selection is cleared on any page change — by gesture, tap, slider, table of contents, voice:
       // there is no such thing as an invisible selection (gesture review decision B).
       _selectedBlock = null;
+      _quoteSelection = null;
       _selectedAt = null;
     });
     _reportShownPage();
@@ -901,6 +909,7 @@ class ReaderScreenState extends State<ReaderScreen> {
   void _clearSelection() {
     setState(() {
       _selectedBlock = null;
+      _quoteSelection = null;
       _selectedAt = null;
     });
     _onNarration();
@@ -951,15 +960,78 @@ class ReaderScreenState extends State<ReaderScreen> {
 
   void _onLongPress(LongPressStartDetails d) {
     final local = d.localPosition - Offset(_pad.left, _pad.top);
-    final hit = hitTestPage(book: book, page: _current, style: _style, columnWidth: _column.width, p: local);
+    final viewMode = s.library.bookViewMode(book.id);
+    final activeTranslations = viewMode == ViewMode.original ? const <int, Block>{} : _translatedBlocks;
+    final hit = hitTestPage(
+      book: book,
+      page: _current,
+      style: _style,
+      columnWidth: _column.width,
+      p: local,
+      translatedBlocks: activeTranslations,
+    );
     final b = hit.block;
     if (b == null || !book.blocks[b].isSpoken) return;
     _setPanels(false);
     final frag = _current.fragments.firstWhere((f) => f.block == b);
+    final blockText = (activeTranslations[b] ?? book.blocks[b]).text;
     setState(() {
       _selectedBlock = b;
       _selectedAt = ReadingPosition(b, frag.start);
+      _quoteSelection = (
+        startBlock: b,
+        startOffset: 0,
+        endBlock: b,
+        endOffset: math.min(blockText.length, maxQuoteChars),
+      );
     });
+  }
+
+  void _dragQuoteHandle({required bool isStart, required Offset localPosition}) {
+    final sel = _quoteSelection;
+    if (sel == null) return;
+    final viewMode = s.library.bookViewMode(book.id);
+    final activeTranslations = viewMode == ViewMode.original ? const <int, Block>{} : _translatedBlocks;
+    final local = localPosition - Offset(_pad.left, _pad.top);
+    final hit = textOffsetAt(
+      book: book,
+      page: _current,
+      style: _style,
+      columnWidth: _column.width,
+      p: local,
+      translatedBlocks: activeTranslations,
+    );
+    if (hit == null) return;
+    final candidate = isStart
+        ? QuoteSpan(startBlock: hit.block, startOffset: hit.offset, endBlock: sel.endBlock, endOffset: sel.endOffset)
+        : QuoteSpan(startBlock: sel.startBlock, startOffset: sel.startOffset, endBlock: hit.block, endOffset: hit.offset);
+    final extracted = extractQuoteText(book, candidate, translatedBlocks: activeTranslations);
+    if (extracted.displayText.isEmpty) return;
+    final c = extracted.clampedSpan;
+    setState(() {
+      _selectedBlock = c.startBlock;
+      _quoteSelection = (
+        startBlock: c.startBlock,
+        startOffset: c.startOffset,
+        endBlock: c.endBlock,
+        endOffset: c.endOffset,
+      );
+    });
+  }
+
+  Future<void> _openQuoteBuilderForSpan(QuoteSpan span) async {
+    _clearSelection();
+    final lang = _effectiveTargetLang();
+    await _push<void>(
+      QuoteBuilderScreen(
+        services: s,
+        book: book,
+        initialSpan: span,
+        translatedBlocks: _translatedBlocks,
+        translatedSpeech: _translatedSpeech,
+        targetLang: lang,
+      ),
+    );
   }
 
   void _setPanels(bool v) {
@@ -998,6 +1070,7 @@ class ReaderScreenState extends State<ReaderScreen> {
     if (!_requireKey()) return;
     setState(() {
       _selectedBlock = null;
+      _quoteSelection = null;
       _selectedAt = null;
     });
     narration.readFrom(book, block);
@@ -1242,6 +1315,7 @@ class ReaderScreenState extends State<ReaderScreen> {
                           translatedBlocks: s.library.bookViewMode(book.id) == ViewMode.original
                               ? const {}
                               : _translatedBlocks,
+                          textSelection: i == _page ? _quoteSelection : null,
                         ),
                       ),
                     ),
@@ -1313,6 +1387,7 @@ class ReaderScreenState extends State<ReaderScreen> {
                   ),
                 ]),
               ),
+            if (_selectedBlock != null) ..._quoteHandles(context, area),
             if (_selectedBlock != null) _readFromHere(context, area),
             _Slide(
               key: ValueKey('top-$_panelsVersion'),
@@ -1367,6 +1442,20 @@ class ReaderScreenState extends State<ReaderScreen> {
                   onPlay: _play,
                   onPrevious: _previous,
                   onNext: _next,
+                  onQuote: s.quoteAudio == null || narration.block == null
+                      ? null
+                      : () {
+                          final b = narration.block!;
+                          final text = (s.library.bookViewMode(book.id) != ViewMode.original
+                                  ? _translatedBlocks[b]
+                                  : null) ??
+                              book.blocks[b];
+                          unawaited(
+                            _openQuoteBuilderForSpan(
+                              QuoteSpan(startBlock: b, startOffset: 0, endBlock: b, endOffset: text.text.length),
+                            ),
+                          );
+                        },
                   header: _panels ? _sliderStrip(context) : null,
                   download: downloadLine,
                   bottomInset: _bottomInset,
@@ -1421,8 +1510,59 @@ class ReaderScreenState extends State<ReaderScreen> {
     );
   }
 
-  /// "Read from here" — at the paragraph, but always in the visible part of the screen: not past its edge and not under
-  /// the player panel.
+  /// Draggable custom text selection start/end handles on [BookPage] (Spec 004, FR-7).
+  List<Widget> _quoteHandles(BuildContext context, Size area) {
+    final sel = _quoteSelection;
+    if (sel == null) return const [];
+    final startFrags = _current.fragments.where((f) => f.block == sel.startBlock && !f.secondary).toList();
+    final endFrags = _current.fragments.where((f) => f.block == sel.endBlock && !f.secondary).toList();
+    if (startFrags.isEmpty || endFrags.isEmpty) return const [];
+    final scheme = Theme.of(context).colorScheme;
+    const handleSize = 28.0;
+    final startPos = Offset(
+      (_pad.left - handleSize / 2).clamp(4, area.width - handleSize - 4),
+      (_pad.top + startFrags.first.top - handleSize / 2).clamp(_topInset + 4, area.height - _pad.bottom - handleSize),
+    );
+    final endPos = Offset(
+      (_pad.left + _column.width - handleSize / 2).clamp(4, area.width - handleSize - 4),
+      (_pad.top + endFrags.last.top + endFrags.last.height - handleSize / 2)
+          .clamp(_topInset + 4, area.height - _pad.bottom - handleSize),
+    );
+
+    Widget handle(Key key, Offset pos, bool isStart) => Positioned(
+      left: pos.dx,
+      top: pos.dy,
+      child: GestureDetector(
+        key: key,
+        behavior: HitTestBehavior.opaque,
+        onPanUpdate: (d) => _dragQuoteHandle(
+          isStart: isStart,
+          localPosition: d.localPosition + pos,
+        ),
+        child: Container(
+          width: handleSize,
+          height: handleSize,
+          decoration: BoxDecoration(
+            color: scheme.primary,
+            shape: BoxShape.circle,
+            border: Border.all(color: scheme.onPrimary, width: 2),
+          ),
+          child: Icon(
+            isStart ? Icons.arrow_right_rounded : Icons.arrow_left_rounded,
+            size: 18,
+            color: scheme.onPrimary,
+          ),
+        ),
+      ),
+    );
+
+    return [
+      handle(const Key('quote-handle-start'), startPos, true),
+      handle(const Key('quote-handle-end'), endPos, false),
+    ];
+  }
+
+  /// "Read from here" and "Audio quote" pill — positioned cleanly without colliding with text or edges.
   Widget _readFromHere(BuildContext context, Size area) {
     final frags = _current.fragments.where((f) => f.block == _selectedBlock).toList();
     if (frags.isEmpty) return const SizedBox.shrink();
@@ -1432,22 +1572,55 @@ class ReaderScreenState extends State<ReaderScreen> {
     final minY = _topInset + 8;
     final maxY = area.height - _pad.bottom - button - 8;
     final double y = (top - button - 12 >= minY ? top - button - 12 : bottom + 12).clamp(minY, math.max(minY, maxY));
+    final span = _quoteSelection != null
+        ? QuoteSpan(
+            startBlock: _quoteSelection!.startBlock,
+            startOffset: _quoteSelection!.startOffset,
+            endBlock: _quoteSelection!.endBlock,
+            endOffset: _quoteSelection!.endOffset,
+          )
+        : QuoteSpan(
+            startBlock: _selectedBlock!,
+            startOffset: 0,
+            endBlock: _selectedBlock!,
+            endOffset: book.blocks[_selectedBlock!].text.length,
+          );
     return Positioned(
-      left: 0,
-      right: 0,
+      left: 8,
+      right: 8,
       top: y,
       child: Center(
-        child: FilledButton.icon(
-          key: const Key('read-from-here'),
-          style: FilledButton.styleFrom(
-            minimumSize: const Size(0, button),
-            elevation: 6,
-            shadowColor: Theme.of(context).colorScheme.shadow,
-            padding: const EdgeInsets.symmetric(horizontal: 20),
-          ),
-          onPressed: () => readFrom(_selectedBlock!),
-          icon: const Icon(Icons.play_arrow_rounded),
-          label: Text(context.l10n.readFromHere),
+        child: Wrap(
+          alignment: WrapAlignment.center,
+          spacing: 6,
+          runSpacing: 6,
+          children: [
+            FilledButton.icon(
+              key: const Key('read-from-here'),
+              style: FilledButton.styleFrom(
+                minimumSize: const Size(0, button),
+                elevation: 6,
+                shadowColor: Theme.of(context).colorScheme.shadow,
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+              ),
+              onPressed: () => readFrom(_selectedBlock!),
+              icon: const Icon(Icons.play_arrow_rounded, size: 18),
+              label: Text(context.l10n.readFromHere),
+            ),
+            if (s.quoteAudio != null)
+              FilledButton.tonalIcon(
+                key: const Key('audio-quote-btn'),
+                style: FilledButton.styleFrom(
+                  minimumSize: const Size(0, button),
+                  elevation: 6,
+                  shadowColor: Theme.of(context).colorScheme.shadow,
+                  padding: const EdgeInsets.symmetric(horizontal: 10),
+                ),
+                onPressed: () => unawaited(_openQuoteBuilderForSpan(span)),
+                icon: const Icon(Icons.format_quote_rounded, size: 18),
+                label: Text(context.l10n.audioQuote),
+              ),
+          ],
         ),
       ),
     );
