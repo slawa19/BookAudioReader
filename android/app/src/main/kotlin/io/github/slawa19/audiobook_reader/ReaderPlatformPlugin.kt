@@ -68,6 +68,7 @@ class ReaderPlatformPlugin : FlutterPlugin, ActivityAware {
 
     override fun onAttachedToActivity(binding: ActivityPluginBinding) {
         incomingFiles.activity = binding.activity
+        quoteExport.activity = binding.activity
         notificationPermission.attach(binding)
         applyScreenAwake()
     }
@@ -76,6 +77,7 @@ class ReaderPlatformPlugin : FlutterPlugin, ActivityAware {
     override fun onDetachedFromActivity() {
         incomingFiles.activity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         incomingFiles.activity = null
+        quoteExport.activity = null
         notificationPermission.detach()
     }
     override fun onDetachedFromEngine(binding: FlutterPlugin.FlutterPluginBinding) {

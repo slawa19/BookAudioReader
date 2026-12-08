@@ -1,5 +1,7 @@
 package io.github.slawa19.audiobook_reader
 
+import android.app.Activity
+import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.os.Handler
@@ -15,6 +17,7 @@ class QuoteExportChannel(private val context: Context, messenger: BinaryMessenge
     private val methods = MethodChannel(messenger, "audiobook_reader/quote_export")
     private val worker = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
+    var activity: Activity? = null
 
     private fun exportCacheDir(): File = File(context.cacheDir, "quotes_export").apply { mkdirs() }
 
@@ -25,9 +28,10 @@ class QuoteExportChannel(private val context: Context, messenger: BinaryMessenge
                     val cardPngPath = call.argument<String>("cardPngPath")
                     val audioPath = call.argument<String>("audioPath")
                     val outputName = call.argument<String>("outputName") ?: "quote_${System.currentTimeMillis()}.mp4"
-                    val width = call.argument<Int>("width")
-                    val height = call.argument<Int>("height")
-                    val accentColor = call.argument<Int>("accentColor") ?: 0xFFB8864E.toInt()
+                    val width = call.argument<Number>("width")?.toInt()
+                    val height = call.argument<Number>("height")?.toInt()
+                    // StandardMessageCodec sends ARGB ints >= 0x80000000 as Long.
+                    val accentColor = call.argument<Number>("accentColor")?.toInt() ?: 0xFFB8864E.toInt()
                     if (cardPngPath == null || audioPath == null || width == null || height == null) {
                         result.error("invalid_arguments", "cardPngPath, audioPath, width, height required", null)
                     } else {
@@ -84,11 +88,19 @@ class QuoteExportChannel(private val context: Context, messenger: BinaryMessenge
                             val intent = Intent(Intent.ACTION_SEND).apply {
                                 type = mimeType
                                 putExtra(Intent.EXTRA_STREAM, uri)
+                                clipData = ClipData.newRawUri("", uri)
                                 if (subject.isNotEmpty()) putExtra(Intent.EXTRA_SUBJECT, subject)
                                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                             }
-                            val chooser = Intent.createChooser(intent, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                            context.startActivity(chooser)
+                            val chooser = Intent.createChooser(intent, null).apply {
+                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            }
+                            val host = activity
+                            if (host != null) {
+                                host.startActivity(chooser)
+                            } else {
+                                context.startActivity(chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                            }
                             result.success(null)
                         } catch (e: Exception) {
                             result.error("share_file_failed", e.message, null)
@@ -107,8 +119,13 @@ class QuoteExportChannel(private val context: Context, messenger: BinaryMessenge
                                 putExtra(Intent.EXTRA_TEXT, text)
                                 if (subject.isNotEmpty()) putExtra(Intent.EXTRA_SUBJECT, subject)
                             }
-                            val chooser = Intent.createChooser(intent, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                            context.startActivity(chooser)
+                            val chooser = Intent.createChooser(intent, null)
+                            val host = activity
+                            if (host != null) {
+                                host.startActivity(chooser)
+                            } else {
+                                context.startActivity(chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                            }
                             result.success(null)
                         } catch (e: Exception) {
                             result.error("share_text_failed", e.message, null)

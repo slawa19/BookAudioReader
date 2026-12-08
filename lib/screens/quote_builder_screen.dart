@@ -379,14 +379,14 @@ class _QuoteBuilderScreenState extends State<QuoteBuilderScreen> {
       if (mounted) {
         setState(() {
           _busy = false;
-          _statusMessage = clip.cacheHit ? context.l10n.quoteAudioCached : null;
+          _statusMessage = null;
         });
       }
     } catch (e) {
       if (mounted) {
         setState(() {
           _busy = false;
-          _error = e.toString();
+          _error = e is PlatformException ? (e.message ?? e.code) : e.toString();
         });
       }
     }

@@ -17,12 +17,12 @@ The repository was created on 2026-11-14. Spec 001 (the first version) is being 
 
 | Spec 004 stage (`feat/004-translation-recap-quotes`) | Written | Verified on the phone | Accepted by the owner |
 |---|---|---|---|
-| 0. Download retry budget (`FR-0`) & wake lock | yes | **no** | **no** |
-| 1. Pure-Dart translation core (`lib/translation/`) & disk cache | yes | **no** | **no** |
-| 2. Bilingual reading, decoupled narration, `文A` & AI Recap (`FR-1..FR-6`) | yes | **no** | **no** |
-| 3. Custom selection, Quote Card builder, `quotes_cache/` & Android MP4/Ogg exporter (`FR-7..FR-8`) | yes | **no** | **no** |
+| 0. Download retry budget (`FR-0`) & wake lock | yes | **yes, 2026-12-08 (fake build, SM-S948B, Android 17)**: `FLAG_KEEP_SCREEN_ON` (`0x80`) set during chapter download and cleared cleanly after completion | **no** |
+| 1. Pure-Dart translation core (`lib/translation/`) & disk cache | yes | **yes, 2026-12-08 (fake build)**: cached chapter translation (`✓ озвучена`), reuse on quote export ("0 списаний") | **no** |
+| 2. Bilingual reading, decoupled narration, `文A` & AI Recap (`FR-1..FR-6`) | yes | **yes, 2026-12-08 (fake build)**: Settings `Translation language`, `文A` Bilingual/Voice decoupled toggles, Bilingual rendering, spoiler-free Recap sheet, active `PLAYING` `MediaSession` | **no** |
+| 3. Custom selection, Quote Card builder, `quotes_cache/` & Android MP4/Ogg exporter (`FR-7..FR-8`) | yes | **yes, 2026-12-08 (fake build)**: long-press handles + pill, Quote Card Builder on ~339 dp width, `Export MP4` (`avc1` 19.700 s / 591 frames + `mp4a` 19.712 s, 6.8 MB), `Export Voice` (`OggS` `OpusHead` 48 kHz mono, 114 KB), `FileProvider` Share chooser. Remaining manually: visual eye-check, sending `.ogg` in Telegram, real Gemini TTS voice/translation quality & lock-screen checks | **no** |
 
-**Spec 004 (2026-12-08, branch `feat/004-translation-recap-quotes`):** Stages 0–3 are implemented and passed Gate 2 dual independent review (OpenAI Codex Astra and Antigravity Gemini Pro; findings landed in [reviews/CODEX_REVIEW_004_2026-12-08.md](reviews/CODEX_REVIEW_004_2026-12-08.md)). Pending before merging to `main` and cutting Spec 005: physical phone verification of EGL/`MediaCodec` MP4 export & A/V sync, 48 kHz `.ogg` Opus playback in Telegram, `FileProvider` share sheet, bilingual layout/quotes, and wake-lock/lock-screen controls. Spec 005 registrations/prerequisites for the owner live in [SPEC_005_SETUP_GUIDE_RU.md](SPEC_005_SETUP_GUIDE_RU.md).
+**Spec 004 (2026-12-08, branch `feat/004-translation-recap-quotes`):** Stages 0–3 are implemented, passed Gate 2 dual independent review (OpenAI Codex Astra and Antigravity Gemini Pro; findings landed in [reviews/CODEX_REVIEW_004_2026-12-08.md](reviews/CODEX_REVIEW_004_2026-12-08.md)), and passed automated `adb` phone verification on `SM-S948B` (Android 17, fake build). Note: device testing caught a `StandardMessageCodec` `Long`→`Int` `ClassCastException` on `accentColor` in `QuoteExportChannel.kt`, which was fixed, rebuilt, and re-verified on the phone with a synchronized `avc1`/`mp4a` MP4 (`19.70s` vs `19.71s`). Spec 005 registrations/prerequisites for the owner live in [SPEC_005_SETUP_GUIDE_RU.md](SPEC_005_SETUP_GUIDE_RU.md).
 
 External code review was done for stages 1 and 2, for the "jumps and TXT" batch, for the reading screen and for the
 architecture as a whole; the findings have been landed ([reviews/](reviews/)), the rework after the architecture
