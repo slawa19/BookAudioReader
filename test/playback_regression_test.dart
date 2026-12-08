@@ -178,7 +178,7 @@ class DiskFullEncoder implements AudioEncoder {
 
 class UnknownFailureEngine extends FakeTtsEngine {
   @override
-  Future<TtsResult> synthesize(String text, VoiceProfile profile) async =>
+  Future<TtsResult> synthesize(String text, VoiceProfile profile, {Duration? timeout}) async =>
       throw StateError('dummy-secret unsafe exception');
 }
 
@@ -187,11 +187,11 @@ class RetryNearestEngine extends FakeTtsEngine {
     : super(manual: true, sampleRate: 100, secondsPerCharacter: secondsPerChar);
   final bool retry;
   @override
-  Future<TtsResult> synthesize(String text, VoiceProfile profile) {
+  Future<TtsResult> synthesize(String text, VoiceProfile profile, {Duration? timeout}) {
     if (retry && text.startsWith('0 ')) {
       enqueue(error: const TemporaryTtsError('retry'));
     }
-    return super.synthesize(text, profile);
+    return super.synthesize(text, profile, timeout: timeout);
   }
 }
 

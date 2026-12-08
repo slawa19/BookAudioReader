@@ -7,6 +7,10 @@ import 'screen_awake.dart';
 import 'synthesis_queue.dart';
 import 'tariffs.dart';
 
+const defaultChapterDownloadRetryBudget = Duration(minutes: 15);
+const defaultChapterDownloadMaxConsecutiveFailures = 30;
+const defaultChapterDownloadMaxAttemptCharge = Duration(seconds: 90);
+
 /// One consumer of the shared queue, independent of the listening session.
 /// The assembly root provides the models of open books: the screens' synchronous contract does no I/O.
 /// Readiness is read from AudioStore every time; there is no separate "narrated" registry.
@@ -16,6 +20,9 @@ class FileChapterDownloads extends ChapterDownloads {
     required this.tariffs,
     required this.bookFor,
     required this.screenAwake,
+    this.maxActiveRetryTime = defaultChapterDownloadRetryBudget,
+    this.maxConsecutiveFailures = defaultChapterDownloadMaxConsecutiveFailures,
+    this.maxSingleAttemptCharge = defaultChapterDownloadMaxAttemptCharge,
   }) {
     queue.settings.addListener(profileChanged);
     queue.library.addListener(profileChanged);
@@ -26,10 +33,15 @@ class FileChapterDownloads extends ChapterDownloads {
   final Tariffs tariffs;
   final Book Function(String bookId) bookFor;
   final ScreenAwakePort screenAwake;
+  final Duration maxActiveRetryTime;
+  final int maxConsecutiveFailures;
+  final Duration maxSingleAttemptCharge;
   ChapterDownloadTask? _task;
   Book? _book;
   SynthesisTask? _consumer;
-  bool _foreground = true, _awake = false;
+  bool _foreground = true, _awake = false, _disposed = false;
+  int _consecutiveFailures = 0, _lastReadyChars = 0;
+  Duration _activeRetryTime = Duration.zero;
 
   @override
   ChapterDownloadTask? get task => _task;
@@ -97,6 +109,9 @@ class FileChapterDownloads extends ChapterDownloads {
   @override
   void start(Book book, int chapter, VoiceProfile profile) {
     _detach();
+    _consecutiveFailures = 0;
+    _activeRetryTime = Duration.zero;
+    _lastReadyChars = 0;
     _book = book;
     _task = ChapterDownloadTask(
       bookId: book.id,
@@ -107,6 +122,32 @@ class FileChapterDownloads extends ChapterDownloads {
           secondsPerChar,
     );
     _refresh();
+  }
+
+  bool _onTemporaryError(
+    SynthesisRequest request,
+    TemporaryTtsError error,
+    Duration attemptElapsed,
+    Duration nextBackoff,
+  ) {
+    // OS Doze or background suspension does not consume the active foreground retry budget (FR-0).
+    if (!_foreground) return true;
+    _consecutiveFailures++;
+    final chargedAttempt = attemptElapsed > maxSingleAttemptCharge
+        ? maxSingleAttemptCharge
+        : attemptElapsed;
+    final afterAttempt = _activeRetryTime + chargedAttempt;
+    if (_consecutiveFailures >= maxConsecutiveFailures ||
+        afterAttempt + nextBackoff >= maxActiveRetryTime) {
+      return false;
+    }
+    _activeRetryTime = afterAttempt + nextBackoff;
+    return true;
+  }
+
+  Duration _timeoutFor(SynthesisRequest request) {
+    final remaining = maxActiveRetryTime - _activeRetryTime;
+    return remaining > Duration.zero ? remaining : const Duration(milliseconds: 1);
   }
 
   void _setAwake(bool value) {
@@ -140,6 +181,11 @@ class FileChapterDownloads extends ChapterDownloads {
       }
     }
     t.readySeconds = readyChars * secondsPerChar;
+    if (readyChars > _lastReadyChars) {
+      _lastReadyChars = readyChars;
+      _consecutiveFailures = 0;
+      _activeRetryTime = Duration.zero;
+    }
     if (t.status == DownloadStatus.running) {
       if (complete) {
         stop();
@@ -149,6 +195,8 @@ class FileChapterDownloads extends ChapterDownloads {
         _consumer ??= queue.task(
           changed: _refresh,
           failed: _failed,
+          onTemporaryError: _onTemporaryError,
+          timeoutFor: _timeoutFor,
         );
         _consumer!.update([
           for (final unit in _missing(book, t.chapter, t.profile))
@@ -215,6 +263,8 @@ class FileChapterDownloads extends ChapterDownloads {
 
   @override
   void dispose() {
+    if (_disposed) return;
+    _disposed = true;
     queue.settings.removeListener(profileChanged);
     queue.library.removeListener(profileChanged);
     queue.audio.removeListener(_refresh);

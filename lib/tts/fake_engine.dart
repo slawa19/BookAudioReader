@@ -8,9 +8,10 @@ import 'voices.dart';
 
 /// A manual latch belongs to the call, not the engine: a late response is easy to release after the session changes.
 class FakeTtsCall {
-  FakeTtsCall(this.text, this.profile);
+  FakeTtsCall(this.text, this.profile, {this.timeout});
   final String text;
   final VoiceProfile profile;
+  final Duration? timeout;
   final _release = Completer<void>();
   bool get released => _release.isCompleted;
   void release() {
@@ -48,8 +49,8 @@ class FakeTtsEngine implements TtsEngine {
   void enqueue({TtsError? error, TtsUsage? usage, Duration? delay}) => _responses.add(_Response(error, usage, delay));
 
   @override
-  Future<TtsResult> synthesize(String text, VoiceProfile profile) async {
-    final call = FakeTtsCall(text, profile);
+  Future<TtsResult> synthesize(String text, VoiceProfile profile, {Duration? timeout}) async {
+    final call = FakeTtsCall(text, profile, timeout: timeout);
     calls.add(call);
     final response = _responses.isEmpty ? const _Response(null, null, null) : _responses.removeFirst();
     if (manual) await call._release.future;

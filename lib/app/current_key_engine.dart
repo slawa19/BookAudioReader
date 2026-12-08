@@ -12,6 +12,6 @@ class CurrentKeyEngine implements TtsEngine {
   final AppSettings settings;
   final http.Client transport;
   @override
-  Future<TtsResult> synthesize(String text, VoiceProfile profile) =>
-      GeminiTtsEngine(apiKey: settings.apiKey ?? '', transport: transport).synthesize(text, profile);
+  Future<TtsResult> synthesize(String text, VoiceProfile profile, {Duration? timeout}) =>
+      GeminiTtsEngine(apiKey: settings.apiKey ?? '', transport: transport).synthesize(text, profile, timeout: timeout);
 }

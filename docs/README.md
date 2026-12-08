@@ -18,6 +18,10 @@ the same commit.
 | [specs/001-first-version.md](specs/001-first-version.md) | the first-version spec: decisions, requirements by stage, acceptance criteria, the decision log (Changelog) |
 | [specs/002-cleanup-after-reviews.md](specs/002-cleanup-after-reviews.md) | the spec of the rework after the architecture review: defects, repetitions, removing the superfluous |
 | [specs/003-open-source.md](specs/003-open-source.md) | the spec of preparing the open-source publication: GPL-3.0, English documentation, the fifth language, the release workflow |
+| [specs/004-translation-recap-quotes.md](specs/004-translation-recap-quotes.md) | spec 004: lazy book translation before narration, bilingual mode, spoiler-free AI recap, local audio quote cards, and chapter-download retry budget |
+| [specs/005-monetization-and-billing.md](specs/005-monetization-and-billing.md) | spec 005: Google Play Billing, RevenueCat lifecycle, atomic Firestore credit wallet, and Cloud Run proxy |
+| [MONETIZATION_CONCEPT.md](MONETIZATION_CONCEPT.md) | owner-approved monetization, billing stack, and viral growth concept (Russian copy: [MONETIZATION_CONCEPT_RU.md](MONETIZATION_CONCEPT_RU.md)) |
+| [SPEC_005_SETUP_GUIDE.md](SPEC_005_SETUP_GUIDE.md) | step-by-step Google Play, GCP/Firebase, and RevenueCat setup guide for spec 005 (Russian copy: [SPEC_005_SETUP_GUIDE_RU.md](SPEC_005_SETUP_GUIDE_RU.md)) |
 | [GEMINI_TTS.md](GEMINI_TTS.md) | the shape of the Gemini TTS request, voices, rates, latency measurements |
 | [GOOGLE_PLAY_PLAN.md](GOOGLE_PLAY_PLAN.md) | plans for later: publication in Google Play and a paid service; not a decision |
 

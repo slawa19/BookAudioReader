@@ -36,12 +36,22 @@ class SynthesisTask {
     this.changed,
     this.failed,
     this.canStart,
+    this.onTemporaryError,
+    this.timeoutFor,
   );
   final SynthesisQueue queue;
   final void Function() changed;
   final void Function(TtsError error) failed;
   // Only listening limits the purchase; chapter download and the probe do not.
   final bool Function(SynthesisRequest)? canStart;
+  // Optional bounded retry hook for foreground tasks (FR-0). Returning false stops retrying and fails the task.
+  final bool Function(
+    SynthesisRequest request,
+    TemporaryTtsError error,
+    Duration attemptElapsed,
+    Duration nextBackoff,
+  )? onTemporaryError;
+  final Duration? Function(SynthesisRequest request)? timeoutFor;
   List<SynthesisRequest> _requests = [];
   bool _active = true, _disposed = false, _settling = false;
   TtsError? error;
@@ -126,8 +136,22 @@ class SynthesisQueue {
     required void Function() changed,
     required void Function(TtsError) failed,
     bool Function(SynthesisRequest)? canStart,
+    bool Function(
+      SynthesisRequest request,
+      TemporaryTtsError error,
+      Duration attemptElapsed,
+      Duration nextBackoff,
+    )? onTemporaryError,
+    Duration? Function(SynthesisRequest request)? timeoutFor,
   }) {
-    final task = SynthesisTask._(this, changed, failed, canStart);
+    final task = SynthesisTask._(
+      this,
+      changed,
+      failed,
+      canStart,
+      onTemporaryError,
+      timeoutFor,
+    );
     _tasks.add(task);
     return task;
   }
@@ -256,12 +280,32 @@ class SynthesisQueue {
     );
   }
 
+  Duration? _requestTimeout(String fingerprint) {
+    Duration? clamped;
+    for (final task in _tasks) {
+      if (task._disposed || !task._active || task.error != null) continue;
+      final wants = task._requests.any(
+        (target) => target.fingerprint == fingerprint && _valid(target),
+      );
+      if (!wants) continue;
+      final limit = task.timeoutFor?.call(
+        task._requests.firstWhere((target) => target.fingerprint == fingerprint && _valid(target)),
+      );
+      // Listening tasks have no timeout cap and must not be truncated by a co-scheduled download budget.
+      if (limit == null) return null;
+      if (clamped == null || limit < clamped) clamped = limit;
+    }
+    return clamped;
+  }
+
   Future<void> _run(_Flight flight) async {
     final r = flight.request;
+    final startedAt = clock.now();
+    final requestTimeout = _requestTimeout(r.fingerprint);
     TtsResult? result;
     TtsError? failure;
     try {
-      result = await engine.synthesize(r.text, r.profile);
+      result = await engine.synthesize(r.text, r.profile, timeout: requestTimeout);
     } on TtsError catch (e) {
       failure = e;
     } catch (e) {
@@ -273,11 +317,41 @@ class SynthesisQueue {
     if (failure != null) {
       _flights.remove(r.fingerprint);
       if (failure is TemporaryTtsError) {
+        final rawElapsed = at.difference(startedAt);
+        final elapsed = rawElapsed.isNegative ? Duration.zero : rawElapsed;
+        final attempt = (_retries[r.fingerprint]?.attempt ?? -1) + 1;
+        final backoff = _delay(attempt);
+        for (final task in _tasks.toList()) {
+          if (task._disposed || !task._active || task.error != null) continue;
+          SynthesisRequest? matched;
+          for (final target in task._requests) {
+            if (target.fingerprint == r.fingerprint &&
+                _valid(target) &&
+                flight.targets.containsKey((
+                  target.bookId,
+                  target.generation,
+                  target.bookGeneration,
+                ))) {
+              matched = target;
+              break;
+            }
+          }
+          if (matched == null) continue;
+          final keepRetrying = task.onTemporaryError?.call(
+            matched,
+            failure,
+            elapsed,
+            backoff,
+          ) ?? true;
+          if (!keepRetrying) {
+            task.error = _safe(failure, r.profile.model);
+            task.failed(task.error!);
+          }
+        }
         if (_needs(r.fingerprint)) {
-          final attempt = (_retries[r.fingerprint]?.attempt ?? -1) + 1;
           final retry = _Retry(attempt);
           _retries[r.fingerprint] = retry;
-          retry.timer = clock.schedule(_delay(attempt), () {
+          retry.timer = clock.schedule(backoff, () {
             retry.due = true;
             _schedule();
           });

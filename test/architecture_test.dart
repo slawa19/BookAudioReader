@@ -7,12 +7,13 @@ import 'package:material_ui/material_ui.dart';
 
 /// Allowed direct imports between modules: ARCHITECTURE.md, section 2 (FR-E5).
 const allowed = <String, Set<String>>{
-  'app': {'screens', 'reader', 'playback', 'library', 'tts', 'audio', 'book', 'platform'},
-  'screens': {'reader', 'playback', 'library', 'audio', 'tts', 'book'},
+  'app': {'screens', 'reader', 'playback', 'library', 'tts', 'translation', 'audio', 'book', 'platform'},
+  'screens': {'reader', 'playback', 'library', 'tts', 'translation', 'audio', 'book'},
   'reader': {'book'},
-  'playback': {'tts', 'audio', 'library', 'book'},
+  'playback': {'tts', 'translation', 'audio', 'library', 'book'},
   'library': {'book'},
   'tts': {'book'},
+  'translation': {'book'},
   'platform': {'audio', 'library'},
   'audio': {},
   'book': {},
@@ -99,8 +100,8 @@ void main() {
     expect(allowed['reader']!.contains('screens'), isFalse);
   });
 
-  test('modules book and tts are pure Dart, without Flutter (A§2)', () {
-    for (final module in ['book', 'tts']) {
+  test('modules book, tts, and translation are pure Dart, without Flutter (A§2)', () {
+    for (final module in ['book', 'tts', 'translation']) {
       for (final f in Directory('lib/$module').listSync(recursive: true).whereType<File>()) {
         expect(f.readAsStringSync().contains('package:flutter'), isFalse, reason: f.path);
         expect(f.readAsStringSync().contains('package:material_ui'), isFalse, reason: f.path);

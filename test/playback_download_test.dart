@@ -550,4 +550,204 @@ void main() {
     expect(h.engine.calls.length, 2);
     expect(h.audio.totalBytes, greaterThan(0));
   });
+
+  group('FR-0 bounded retry budget and wake-lock release', () {
+    Future<void> releaseError(PlaybackHarness h, int index, {int targetInFlight = 0}) async {
+      h.engine.calls[index].release();
+      await until(() => h.queue.inFlight <= targetInFlight, 'error call $index settled');
+      await Future<void>.delayed(const Duration(milliseconds: 2));
+    }
+
+    test('30 consecutive transient failures exhaust cleanly and release wake lock', () async {
+      final d = await DownloadHarness.create(
+        playbackBook([
+          ['Зависший сегмент.'],
+        ]),
+      );
+      final h = d.h;
+      for (var i = 0; i < 30; i++) {
+        h.engine.enqueue(
+          error: TemporaryTtsError('Temporary failure #$i', statusCode: 503),
+        );
+      }
+      d.start();
+      for (var i = 0; i < 30; i++) {
+        await h.calls(i + 1);
+        expect(d.awake.enabled, isTrue);
+        await releaseError(h, i);
+        if (i < 29) {
+          final delaySeconds = (1 << i.clamp(0, 5)).clamp(1, 30);
+          h.clock.advance(Duration(seconds: delaySeconds));
+        }
+      }
+      await until(
+        () => d.downloads.task?.status == DownloadStatus.failed,
+        '30 failures exhaustion',
+      );
+      expect(d.downloads.task!.googleMessage, 'Temporary failure #29');
+      expect(d.downloads.task!.error?.reason, TtsErrorReason.temporaryHttp);
+      expect(d.downloads.task!.error?.statusCode, 503);
+      expect(d.awake.enabled, isFalse);
+      h.clock.advance(const Duration(minutes: 5));
+      await ioSettled();
+      expect(h.engine.calls.length, 30);
+    });
+
+    test('progress resets failure and retry-time budgets', () async {
+      final blockA = 'Первый длинный блок для отдельного сегмента. ' * 5;
+      final blockB = 'Второй длинный блок для второго сегмента. ' * 5;
+      final d = await DownloadHarness.create(
+        playbackBook([
+          [blockA, blockB],
+        ]),
+      );
+      final h = d.h;
+      // Call 0 (blockA) fails; call 1 (blockB) is held open until blockA completes and resets counters.
+      h.engine.enqueue(error: const TemporaryTtsError('A fail 0', statusCode: 503));
+      h.engine.enqueue(error: const TemporaryTtsError('B fail 0', statusCode: 503));
+      for (var i = 1; i < 29; i++) {
+        h.engine.enqueue(error: TemporaryTtsError('A fail $i', statusCode: 503));
+      }
+      h.engine.enqueue(); // call 30 (blockA 30th attempt) succeeds
+
+      d.start();
+      await h.calls(2); // 0=blockA, 1=blockB
+      await releaseError(h, 0, targetInFlight: 1); // fail #1 for A while B stays in flight
+      for (var i = 1; i < 29; i++) {
+        final delaySeconds = (1 << (i - 1).clamp(0, 5)).clamp(1, 30);
+        h.clock.advance(Duration(seconds: delaySeconds));
+        await h.calls(i + 2);
+        await releaseError(h, i + 1, targetInFlight: 1);
+      }
+      expect(d.downloads.task?.status, DownloadStatus.running);
+      h.clock.advance(const Duration(seconds: 30));
+      await h.calls(31);
+      await h.release(30); // blockA succeeds -> progress resets counters!
+      await until(() => d.downloads.task!.readySeconds > 0, 'blockA ready');
+
+      // Now fail blockB (call 1) + 28 retries (= 29 consecutive failures after progress; total 58 > 30!), then succeed.
+      for (var i = 1; i < 29; i++) {
+        h.engine.enqueue(error: TemporaryTtsError('B fail $i', statusCode: 503));
+      }
+      h.engine.enqueue(); // blockB 30th attempt succeeds
+      await releaseError(h, 1); // fail #1 for B
+      for (var i = 1; i < 29; i++) {
+        final delaySeconds = (1 << (i - 1).clamp(0, 5)).clamp(1, 30);
+        h.clock.advance(Duration(seconds: delaySeconds));
+        await h.calls(31 + i);
+        await releaseError(h, 30 + i);
+      }
+      expect(d.downloads.task?.status, DownloadStatus.running);
+      h.clock.advance(const Duration(seconds: 30));
+      await h.calls(60);
+      await h.release(59);
+      await until(() => d.downloads.task == null, 'chapter completes after counter reset');
+      expect(d.downloads.isVoiced(h.book.id, 0, h.profile), isTrue);
+      expect(d.awake.enabled, isFalse);
+    });
+
+    test('15-minute active retry budget clamps per-attempt timeout and exhausts cleanly', () async {
+      final d = await DownloadHarness.create(
+        playbackBook([
+          ['Бюджет по времени.'],
+        ]),
+      );
+      final h = d.h;
+      for (var i = 0; i < 20; i++) {
+        h.engine.enqueue(
+          error: TemporaryTtsError('Timeout #$i', reason: TtsErrorReason.timeout),
+        );
+      }
+      d.start();
+      var i = 0;
+      Duration? previousTimeout;
+      while (d.downloads.task?.status == DownloadStatus.running) {
+        await h.calls(i + 1);
+        final callTimeout = h.engine.calls[i].timeout;
+        expect(callTimeout, isNotNull);
+        expect(callTimeout!, greaterThan(Duration.zero));
+        if (previousTimeout != null) {
+          expect(callTimeout, lessThan(previousTimeout));
+        }
+        previousTimeout = callTimeout;
+        h.clock.advance(const Duration(seconds: 80));
+        await releaseError(h, i);
+        if (d.downloads.task?.status == DownloadStatus.running) {
+          final delaySeconds = (1 << i.clamp(0, 5)).clamp(1, 30);
+          h.clock.advance(Duration(seconds: delaySeconds));
+        }
+        i++;
+      }
+      expect(i, lessThan(30)); // exhausted by 15-minute active time before 30 attempts
+      expect(d.downloads.task!.status, DownloadStatus.failed);
+      expect(d.downloads.task!.googleMessage, 'Timeout #${i - 1}');
+      expect(d.awake.enabled, isFalse);
+    });
+
+    test('background / OS pause does not consume active retry budget', () async {
+      final d = await DownloadHarness.create(
+        playbackBook([
+          ['Фоновая пауза.'],
+        ]),
+      );
+      final h = d.h;
+      h.engine.enqueue(error: const TemporaryTtsError('Drop during pause', statusCode: 503));
+      d.start();
+      await h.calls(1);
+      expect(d.awake.enabled, isTrue);
+
+      d.downloads.setForeground(false);
+      expect(d.awake.enabled, isFalse);
+      h.clock.advance(const Duration(hours: 2));
+      await releaseError(h, 0);
+      expect(d.downloads.task?.status, DownloadStatus.running);
+
+      d.downloads.setForeground(true);
+      expect(d.awake.enabled, isTrue);
+      await h.calls(2);
+      await h.release(1);
+      await until(() => d.downloads.task == null, 'resumed download completes');
+      expect(d.downloads.isVoiced(h.book.id, 0, h.profile), isTrue);
+      expect(d.awake.enabled, isFalse);
+    });
+
+    test('wake lock is released on stop, forget, profile change, and dispose', () async {
+      final d = await DownloadHarness.create(
+        playbackBook([
+          ['Проверка wake lock.'],
+        ]),
+      );
+      final h = d.h;
+      h.engine.enqueue(error: const TemporaryTtsError('stop err', statusCode: 503));
+      h.engine.enqueue(error: const TemporaryTtsError('forget err', statusCode: 503));
+      h.engine.enqueue(error: const TemporaryTtsError('profile err', statusCode: 503));
+
+      d.start();
+      await h.calls(1);
+      expect(d.awake.enabled, isTrue);
+      d.downloads.stop();
+      expect(d.awake.enabled, isFalse);
+      await releaseError(h, 0);
+
+      d.start();
+      await h.calls(2);
+      expect(d.awake.enabled, isTrue);
+      d.downloads.forget(bookId: h.book.id);
+      expect(d.awake.enabled, isFalse);
+      await releaseError(h, 1);
+
+      d.start();
+      await h.calls(3);
+      expect(d.awake.enabled, isTrue);
+      h.settings.voice = 'Charon';
+      expect(d.awake.enabled, isFalse);
+      await releaseError(h, 2);
+
+      d.start();
+      await h.calls(4);
+      expect(d.awake.enabled, isTrue);
+      d.downloads.dispose();
+      expect(d.awake.enabled, isFalse);
+    });
+  });
 }

@@ -31,7 +31,7 @@ class GeminiTtsEngine implements TtsEngine {
   }
 
   @override
-  Future<TtsResult> synthesize(String text, VoiceProfile profile) async {
+  Future<TtsResult> synthesize(String text, VoiceProfile profile, {Duration? timeout}) async {
     text = text.replaceAll('\u0301', '');
     if (text.isEmpty || _apiKey.isEmpty) {
       throw const TtsError('Empty text or key', reason: TtsErrorReason.invalidRequest);
@@ -39,12 +39,16 @@ class GeminiTtsEngine implements TtsEngine {
     if (!RegExp(r'^[\x20-\x7e]+$').hasMatch(_apiKey)) {
       throw const TtsError('Invalid characters in the key', reason: TtsErrorReason.invalidKey);
     }
+    if (timeout != null && timeout <= Duration.zero) {
+      throw const TemporaryTtsError('Retry budget exhausted', reason: TtsErrorReason.timeout);
+    }
+    final effectiveTimeout = timeout != null && timeout < this.timeout ? timeout : this.timeout;
     final bytes = BytesBuilder(copy: false);
     TtsUsage? usage;
     int? rate;
     for (final part in splitSpeech(text, maximumRequestChars)) {
       try {
-        final result = await _request(part, profile);
+        final result = await _request(part, profile, timeout: effectiveTimeout);
         // All parts of one take must have the same PCM format.
         if (rate != null && rate != result.sampleRate) {
           throw TtsError('Parts of the response have different sample rates', reason: TtsErrorReason.invalidResponse, usage: result.usage);
@@ -74,7 +78,7 @@ class GeminiTtsEngine implements TtsEngine {
     return TtsResult(pcm: bytes.takeBytes(), sampleRate: rate!, usage: usage!);
   }
 
-  Future<TtsResult> _request(String text, VoiceProfile profile) async {
+  Future<TtsResult> _request(String text, VoiceProfile profile, {required Duration timeout}) async {
     final http.Response response;
     try {
       response = await _transport

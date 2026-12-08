@@ -3,7 +3,7 @@ import 'dart:typed_data';
 import 'voices.dart';
 
 abstract interface class TtsEngine {
-  Future<TtsResult> synthesize(String text, VoiceProfile profile);
+  Future<TtsResult> synthesize(String text, VoiceProfile profile, {Duration? timeout});
 }
 
 class TtsUsage {

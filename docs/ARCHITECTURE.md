@@ -33,13 +33,14 @@ One Flutter package, directories in `lib/`. Below are all the direct imports all
 others.
 
 ```
-app      ──► all modules (the composition root: creates the objects and wires them together)
-screens  ──► reader, playback, library, audio, tts, book
-reader   ──► book
-playback ──► tts, audio, library, book
-library  ──► book
-tts      ──► book
-platform ──► audio, library   (implements their interfaces)
+app         ──► all modules (the composition root: creates the objects and wires them together)
+screens     ──► reader, playback, library, audio, tts, translation, book
+reader      ──► book
+playback    ──► tts, translation, audio, library, book
+library     ──► book
+tts         ──► book
+translation ──► book
+platform    ──► audio, library   (implements their interfaces)
 audio, book — none
 ```
 
@@ -49,13 +50,14 @@ audio, book — none
 | `library` | the shelf: adding, deleting, book folders; the sole writer of position, book settings and spending; app settings (theme, size, speed, voice, model, interface language) | screens, the player |
 | `reader` | pagination, drawing a page, highlighting | narration, the network |
 | `tts` | the Gemini client, the voice profile, the fingerprint, splitting into segments, error classes, fake synthesis, the voice list and model prices | the player, files |
+| `translation` | the `TranslationEngine` port, Gemini/fake translation clients, `TranslationMemory`, sliding windows, markup escaping, validation, and disk translation store | Flutter, the player |
 | `audio` | the storage of segment and probe audio: write PCM, hand out a file, count and clear the space | Gemini, the book |
 | `playback` | the listening state, the synthesis queue, the voice probe, the link with the player and the media session, today's tariffs and spending by month | drawing |
 | `screens` | shelf, reading, table of contents, voice, settings; the interface strings (ARB, `lib/screens/l10n/`) | HTTP, formats |
 | `platform` | Android code: the audio encoder, receiving a file from another app | the app's logic |
 | `app` | dependency assembly, routes, theme | — |
 
-- `book` and `tts` are pure Dart without Flutter.
+- `book`, `tts`, and `translation` are pure Dart without Flutter.
 - The interfaces of the encoder and of file receiving are declared in `audio` and `library`. `platform` implements
   them, `app` plugs the implementations in; apart from `app`, nobody depends on `platform`.
 - `playback` saves the position and spending through `library` itself: with the screen off there are no screens.
