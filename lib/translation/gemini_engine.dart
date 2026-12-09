@@ -125,17 +125,30 @@ class GeminiTranslationEngine implements TranslationEngine {
       if (json == null) {
         throw const FormatException('Translation response is not a JSON object');
       }
+      final promptFeedback = json['promptFeedback'];
+      if (promptFeedback is Map<Object?, Object?>) {
+        final blockReason = promptFeedback['blockReason'] as String?;
+        if (blockReason != null && blockReason.isNotEmpty && blockReason != 'BLOCK_REASON_UNSPECIFIED') {
+          throw TranslationError('Blocked by safety filter ($blockReason)', reason: TranslationErrorReason.safety, usage: usage);
+        }
+      }
       final candidates = json['candidates'] as List<Object?>? ?? const [];
       if (candidates.isEmpty) {
         throw const FormatException('No translation candidates returned');
       }
       final first = candidates.first! as Map<String, Object?>;
       final finishReason = first['finishReason'] as String?;
-      if (finishReason == 'SAFETY') {
+      if (finishReason == 'SAFETY' ||
+          finishReason == 'PROHIBITED_CONTENT' ||
+          finishReason == 'BLOCKLIST' ||
+          finishReason == 'SPII') {
         throw TranslationError('Blocked by safety filter', reason: TranslationErrorReason.safety, usage: usage);
       }
       if (finishReason == 'RECITATION') {
         throw TranslationError('Blocked by recitation filter', reason: TranslationErrorReason.recitation, usage: usage);
+      }
+      if (finishReason == 'MAX_TOKENS') {
+        throw TranslationError('Translation truncated at token limit', reason: TranslationErrorReason.invalidResponse, usage: usage);
       }
       final content = first['content']! as Map<String, Object?>;
       final parts = content['parts']! as List<Object?>;
@@ -191,7 +204,7 @@ TranslationUsage _parseUsage(Object? raw) {
 
 const _responseSchema = <String, Object?>{
   'type': 'OBJECT',
-  'required': ['blocks'],
+  'required': ['blocks', 'memoryDelta'],
   'properties': {
     'blocks': {
       'type': 'ARRAY',

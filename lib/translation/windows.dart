@@ -75,7 +75,8 @@ List<TranslationWindow> buildChapterWindows(
 
 /// Returns up to 4 preceding blocks (~600–1,000 chars) as `[PREVIOUS TRANSLATION]` when already translated,
 /// or falls back to `[PREVIOUS SOURCE]` when jumping mid-chapter without prior target blocks.
-({bool isTranslated, List<String> snippets}) buildPreviousContext(
+/// Also returns the paired [sourceSnippets] for leakage exemption when paragraphs repeat.
+({bool isTranslated, List<String> snippets, List<String> sourceSnippets}) buildPreviousContext(
   Book book,
   int chapterIndex,
   int windowFirstBlock,
@@ -84,6 +85,7 @@ List<TranslationWindow> buildChapterWindows(
 }) {
   final chapter = book.chapters[chapterIndex];
   final snippets = <String>[];
+  final pairedSources = <String>[];
   var total = 0;
   var allTranslated = true;
 
@@ -95,6 +97,7 @@ List<TranslationWindow> buildChapterWindows(
     if (tr == null) allTranslated = false;
     if (snippets.isNotEmpty && total + text.length > maxChars) break;
     snippets.add(text);
+    pairedSources.add(b.text);
     total += text.length;
   }
 
@@ -109,10 +112,15 @@ List<TranslationWindow> buildChapterWindows(
       sourceSnippets.add(b.text);
       srcTotal += b.text.length;
     }
-    return (isTranslated: false, snippets: sourceSnippets.reversed.toList());
+    final ordered = sourceSnippets.reversed.toList();
+    return (isTranslated: false, snippets: ordered, sourceSnippets: ordered);
   }
 
-  return (isTranslated: true, snippets: snippets.reversed.toList());
+  return (
+    isTranslated: true,
+    snippets: snippets.reversed.toList(),
+    sourceSnippets: pairedSources.reversed.toList(),
+  );
 }
 
 /// Returns the next 1–2 spoken blocks (~300 chars) as read-only `[LOOKAHEAD SOURCE]` within the same chapter.
@@ -149,15 +157,15 @@ Book: "${book.title}" by ${book.author}.
 ${toc.isEmpty ? '' : 'Table of contents: $toc\n'}
 Rules:
 1. Return valid JSON matching the schema with EXACT 1:1 block ids. Never merge, split, drop, or reorder blocks.
-2. Preserve <i>, <b>, and [[N_...]] footnote tokens faithfully inside each block; never move a [[N_...]] across blocks or invent new IDs.
-3. Preserve canonical translations from the Glossary and keep contrasting terms strictly distinct.
+2. Preserve <i>, <b>, and [[N_...]] footnote tokens faithfully inside each block; never move a [[N_...]] across blocks or invent new indices. Keep numbers, dates, and quantities accurate in natural target-language phrasing.
+3. Preserve canonical translations from the Glossary and keep contrasting terms strictly distinct. Always return memoryDelta extracting newly introduced proper entities (entities), key domain/book terms (terms with contrastWith), recurring actions/idioms (actionsIdioms), and styleCard (tense/register/tone) on early narrative blocks, using empty arrays when nothing new appears.
 4. Translate ONLY the blocks in [TRANSLATE THESE BLOCKS]. Never copy [PREVIOUS TRANSLATION], [PREVIOUS SOURCE], or [LOOKAHEAD SOURCE] into the output blocks.
 ${glossary.isEmpty ? '' : '\n[CANONICAL GLOSSARY]\n$glossary'}''';
 }
 
 String buildWindowUserPrompt({
   required List<EncodedBlock> encodedBlocks,
-  required ({bool isTranslated, List<String> snippets}) previousContext,
+  required ({bool isTranslated, List<String> snippets, List<String> sourceSnippets}) previousContext,
   required List<String> lookaheadSource,
   required TranslationMemoryDelta intraChapterDelta,
 }) {

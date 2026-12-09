@@ -1,6 +1,7 @@
-// Escaping, 1:1 footnote preservation, and speechText cleanup for translated blocks (Spec 004, FR-2, FR-4). Pure Dart.
+// Escaping, 1:1 footnote preservation, and speechText cleanup for translated blocks (Spec 004 & Spec 006). Pure Dart.
 
 import '../book/model.dart';
+import '../book/speech_text.dart';
 
 class FootnoteOccurrence {
   const FootnoteOccurrence({required this.noteId, required this.label});
@@ -105,8 +106,23 @@ EncodedBlock encodeBlockForTranslation(Block block) {
     if (note != null && note.end > i) {
       flushChunk();
       final label = text.substring(note.start, note.end);
+      final tokenIndex = footnotes.length;
       footnotes.add(FootnoteOccurrence(noteId: note.noteId!, label: label));
-      out.write('[[N_${note.noteId}]]');
+      out.write('[[N_$tokenIndex]]');
+      for (var k = note.start + 1; k < note.end; k++) {
+        final innerClose = closeAt[k];
+        if (innerClose != null) {
+          for (final style in innerClose.reversed) {
+            out.write(style == SpanStyle.italic ? '</i>' : '</b>');
+          }
+        }
+        final innerOpen = openAt[k];
+        if (innerOpen != null) {
+          for (final style in innerOpen) {
+            out.write(style == SpanStyle.italic ? '<i>' : '<b>');
+          }
+        }
+      }
       i = note.end;
       continue;
     }
@@ -119,21 +135,16 @@ EncodedBlock encodeBlockForTranslation(Block block) {
   return EncodedBlock(index: block.index, encodedText: out.toString(), footnotes: footnotes);
 }
 
-final _tokenPattern = RegExp(r'\[\[N_([^\]\s]+)\]\]|<(/?)(i|b)>|<[^>]*>|&#91;&#91;|&lt;|&gt;|&amp;');
+final _tokenPattern = RegExp(r'\[\[N_(\d+)\]\]|<(/?)(i|b)>|&#91;&#91;|&lt;|&gt;|&amp;');
 
-/// Validates `[[N_<noteId>]]` markers, strips malformed HTML tags, unescapes literals, and reattaches dropped notes.
+/// Validates `[[N_<index>]]` markers, unescapes literals while preserving unknown prose `<...>`, and reattaches dropped notes.
 DecodedBlock decodeTranslatedBlock(
   Block source,
   EncodedBlock encoded,
   String translatedEncoded,
 ) {
-  final expectedCounts = <String, int>{};
-  final queuesByNoteId = <String, List<FootnoteOccurrence>>{};
-  for (final f in encoded.footnotes) {
-    expectedCounts[f.noteId] = (expectedCounts[f.noteId] ?? 0) + 1;
-    (queuesByNoteId[f.noteId] ??= []).add(f);
-  }
-  final seenCounts = <String, int>{};
+  final expectedCount = encoded.footnotes.length;
+  final seenIndices = <int>{};
 
   final out = StringBuffer();
   final spans = <TextSpanRange>[];
@@ -153,26 +164,24 @@ DecodedBlock decodeTranslatedBlock(
     }
     pos = m.end;
     final token = m.group(0)!;
-    final noteId = m.group(1);
-    if (noteId != null) {
-      final allowed = expectedCounts[noteId];
-      final seen = (seenCounts[noteId] ?? 0) + 1;
-      if (allowed == null) {
+    final rawIdx = m.group(1);
+    if (rawIdx != null) {
+      final fnIdx = int.tryParse(rawIdx);
+      if (fnIdx == null || fnIdx < 0 || fnIdx >= expectedCount) {
         throw MarkupValidationException(
-          'Block ${source.index}: hallucinated or foreign footnote id [[N_$noteId]]',
+          'Block ${source.index}: hallucinated or foreign footnote marker [[N_$rawIdx]]',
         );
       }
-      if (seen > allowed) {
+      if (!seenIndices.add(fnIdx)) {
         throw MarkupValidationException(
-          'Block ${source.index}: duplicated footnote id [[N_$noteId]]',
+          'Block ${source.index}: duplicated footnote marker [[N_$fnIdx]]',
         );
       }
-      seenCounts[noteId] = seen;
-      final occ = queuesByNoteId[noteId]!.removeAt(0);
+      final occ = encoded.footnotes[fnIdx];
       final label = occ.label.trim().isEmpty ? '[*]' : occ.label;
       final start = cursor;
       appendLiteral(label);
-      spans.add(TextSpanRange(start: start, end: cursor, style: SpanStyle.noteRef, noteId: noteId));
+      spans.add(TextSpanRange(start: start, end: cursor, style: SpanStyle.noteRef, noteId: occ.noteId));
       continue;
     }
 
@@ -206,7 +215,6 @@ DecodedBlock decodeTranslatedBlock(
     } else if (token == '&amp;') {
       appendLiteral('&');
     }
-    // Any other `<...>` malformed/unknown tag is gracefully stripped.
   }
 
   if (pos < translatedEncoded.length) {
@@ -214,7 +222,9 @@ DecodedBlock decodeTranslatedBlock(
   }
 
   // Reattach any dropped source footnotes at the end of the block so tap targets stay reachable (FR-2).
-  for (final remaining in queuesByNoteId.values.expand((q) => q)) {
+  for (var fnIdx = 0; fnIdx < encoded.footnotes.length; fnIdx++) {
+    if (seenIndices.contains(fnIdx)) continue;
+    final remaining = encoded.footnotes[fnIdx];
     final rawLabel = remaining.label.trim();
     final visible = rawLabel.startsWith('[') && rawLabel.endsWith(']')
         ? rawLabel
@@ -235,13 +245,23 @@ final _urlPattern = RegExp(r'''(?:https?://|www\.)([^\s/$.?#].[^\s<>)\]]*)''', c
 final _hostExtract = RegExp(r'''^(?:https?://)?(?:www\.)?([^/:?#]+)''', caseSensitive: false);
 final _markdownHeading = RegExp(r'^\s{0,3}#{1,6}\s+', multiLine: true);
 final _markdownInline = RegExp(r'\*\*|__|~~|`+');
+
+// Emoji pictographs and UTS #51 presentation clusters (excluding non-emoji symbols like U+266F '♯' and bare U+200D).
+const _emojiAtom =
+    r'(?:[\u{1F1E6}-\u{1F1FF}]{2}'
+    r'|[\u{1F300}-\u{1FAFF}\u{231A}-\u{231B}\u{23E9}-\u{23F3}\u{23F8}-\u{23FA}'
+    r'\u{2614}-\u{2615}\u{2648}-\u{2653}\u{267F}\u{2693}\u{26A1}\u{26AA}-\u{26AB}'
+    r'\u{26BD}-\u{26BE}\u{26C4}-\u{26C5}\u{26CE}\u{26D4}\u{26EA}\u{26F2}-\u{26F3}'
+    r'\u{26F5}\u{26FA}\u{26FD}\u{2705}\u{270A}-\u{270B}\u{2728}\u{274C}\u{274E}'
+    r'\u{2753}-\u{2755}\u{2757}\u{2795}-\u{2797}\u{27B0}\u{27BF}\u{2B1B}-\u{2B1C}\u{2B50}\u{2B55}]'
+    r'|[\u{2600}-\u{27BF}\u{2300}-\u{23FF}\u{2B00}-\u{2BFF}]\u{FE0F})';
 final _emojiPattern = RegExp(
-  r'[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE00}-\u{FE0F}\u{200D}]',
+  '$_emojiAtom(?:\\u{FE0F}|\\u{1F3FB}-\\u{1F3FF})?(?:\\u{200D}$_emojiAtom(?:\\u{FE0F}|\\u{1F3FB}-\\u{1F3FF})?)*',
   unicode: true,
 );
 
-/// Produces TTS-ready speech text from a translated display block (Spec 004, FR-4).
-/// Strips `noteRef` ranges and `U+0301` without NFD decomposition so precomposed Latin diacritics remain intact.
+/// Produces TTS-ready speech text from a translated display block (Spec 004 & Spec 006).
+/// Preserves script joiners (e.g. Arabic/Indic ZWJ), NFD Latin diacritics, and non-emoji symbols (e.g. `F♯`).
 String buildTranslatedSpeechText(String displayText, List<TextSpanRange> spans) {
   final skip = List<bool>.filled(displayText.length, false);
   for (final s in spans) {
@@ -252,7 +272,7 @@ String buildTranslatedSpeechText(String displayText, List<TextSpanRange> spans) 
   }
   final buffer = StringBuffer();
   for (var i = 0; i < displayText.length; i++) {
-    if (skip[i] || displayText[i] == '\u0301') continue;
+    if (skip[i] || (displayText[i] == '\u0301' && shouldStripAcuteMark(displayText, i))) continue;
     buffer.write(displayText[i]);
   }
   var cleaned = buffer.toString();

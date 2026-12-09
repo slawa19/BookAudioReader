@@ -254,7 +254,15 @@ class FileNarrationController extends NarrationController {
   }
 
   Future<void> _ensureTranslationSlice() async {
-    if (_translationInFlight != null) return _translationInFlight;
+    final active = _translationInFlight;
+    if (active != null) {
+      try {
+        await active;
+      } on TranslationError {
+        // Ignored here; the initiating call handles session-matching errors cleanly.
+      }
+      return;
+    }
     final book = _book;
     final trCoord = translator;
     final targetBlock = _pendingTranslationBlock;
@@ -339,7 +347,7 @@ class FileNarrationController extends NarrationController {
     });
     _translationInFlight = tracked;
     try {
-      await _translationInFlight;
+      await tracked;
     } on TranslationError catch (e) {
       if (!_disposed && session == _session && e.reason != TranslationErrorReason.cancelled) {
         _fatalTranslation(e);

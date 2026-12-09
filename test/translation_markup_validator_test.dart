@@ -1,4 +1,5 @@
 import 'package:audiobook_reader/book/model.dart';
+import 'package:audiobook_reader/book/speech_text.dart';
 import 'package:audiobook_reader/translation/engine.dart';
 import 'package:audiobook_reader/translation/markup.dart';
 import 'package:audiobook_reader/translation/memory.dart';
@@ -6,26 +7,26 @@ import 'package:audiobook_reader/translation/validator.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
-  group('Markup escaping, footnotes, and speech cleanup (FR-2, FR-4)', () {
-    test('escapes literal <, >, [[ and restores exact UTF-16 spans and footnotes', () {
+  group('Markup escaping, footnotes, and Unicode speech cleanup (Spec 004 & Spec 006)', () {
+    test('encodes sequential [[N_k]] tokens even when EPUB noteId has spaces/brackets and keeps nested styles', () {
       const source = Block(
         index: 4,
         kind: BlockKind.paragraph,
         text: 'Check <tag> & [[array]] and word1',
         spans: [
-          TextSpanRange(start: 28, end: 32, style: SpanStyle.italic),
-          TextSpanRange(start: 32, end: 33, style: SpanStyle.noteRef, noteId: 'n1'),
+          TextSpanRange(start: 28, end: 33, style: SpanStyle.italic),
+          TextSpanRange(start: 32, end: 33, style: SpanStyle.noteRef, noteId: 'OEBPS/Ch 1.xhtml#fn[1]'),
         ],
       );
       final encoded = encodeBlockForTranslation(source);
-      expect(encoded.encodedText, 'Check &lt;tag&gt; &amp; &#91;&#91;array]] and <i>word</i>[[N_n1]]');
-      expect(encoded.footnotes.single.noteId, 'n1');
+      expect(encoded.encodedText, 'Check &lt;tag&gt; &amp; &#91;&#91;array]] and <i>word[[N_0]]</i>');
+      expect(encoded.footnotes.single.noteId, 'OEBPS/Ch 1.xhtml#fn[1]');
       expect(encoded.footnotes.single.label, '1');
 
       final decoded = decodeTranslatedBlock(
         source,
         encoded,
-        'Проверь &lt;tag&gt; &amp; &#91;&#91;массив]] и <i>слово</i>[[N_n1]]',
+        'Проверь &lt;tag&gt; &amp; &#91;&#91;массив]] и <i>слово</i>[[N_0]]',
       );
       expect(decoded.displayText, 'Проверь <tag> & [[массив]] и слово1');
       expect(decoded.spans.length, 2);
@@ -33,29 +34,29 @@ void main() {
       expect(decoded.displayText.substring(italic.start, italic.end), 'слово');
       final note = decoded.spans.firstWhere((s) => s.style == SpanStyle.noteRef);
       expect(decoded.displayText.substring(note.start, note.end), '1');
-      expect(note.noteId, 'n1');
+      expect(note.noteId, 'OEBPS/Ch 1.xhtml#fn[1]');
     });
 
-    test('gracefully strips malformed tags and reattaches dropped footnote with valid tap target', () {
+    test('preserves literal <name> prose, ignores unclosed <i>, and reattaches dropped footnote', () {
       const source = Block(
         index: 2,
         kind: BlockKind.paragraph,
-        text: 'Sentence with note1.',
-        spans: [TextSpanRange(start: 18, end: 19, style: SpanStyle.noteRef, noteId: 'fn2')],
+        text: 'Replace <name> with note1.',
+        spans: [TextSpanRange(start: 24, end: 25, style: SpanStyle.noteRef, noteId: 'fn2')],
       );
       final encoded = encodeBlockForTranslation(source);
       final decoded = decodeTranslatedBlock(
         source,
         encoded,
-        'Фраза с <i>незакрытым <span>тегом</span> без сноски.',
+        'Замени <i>курсив и &lt;name&gt; или <x> без закрытия.',
       );
-      expect(decoded.displayText, 'Фраза с незакрытым тегом без сноски. [1]');
+      expect(decoded.displayText, 'Замени курсив и <name> или <x> без закрытия. [1]');
       final noteSpan = decoded.spans.singleWhere((s) => s.style == SpanStyle.noteRef);
       expect(decoded.displayText.substring(noteSpan.start, noteSpan.end), '[1]');
       expect(noteSpan.noteId, 'fn2');
     });
 
-    test('rejects hallucinated, cross-block, and duplicated footnote IDs', () {
+    test('rejects hallucinated, cross-block, and duplicated sequential footnote indices', () {
       const source = Block(
         index: 1,
         kind: BlockKind.paragraph,
@@ -64,29 +65,36 @@ void main() {
       );
       final encoded = encodeBlockForTranslation(source);
       expect(
-        () => decodeTranslatedBlock(source, encoded, 'Текст [[N_fake]]'),
+        () => decodeTranslatedBlock(source, encoded, 'Текст [[N_1]]'),
         throwsA(isA<MarkupValidationException>()),
       );
       expect(
-        () => decodeTranslatedBlock(source, encoded, 'Текст [[N_n1]] и [[N_n1]]'),
+        () => decodeTranslatedBlock(source, encoded, 'Текст [[N_0]] и [[N_0]]'),
         throwsA(isA<MarkupValidationException>()),
       );
     });
 
-    test('speech cleanup strips U+0301 without NFD, keeps precomposed Latin diacritics, cleans markdown/URLs/emoji', () {
-      const display = 'За́мок café naïve Łódź über **важно** https://example.com/long/path 🔥 [1]';
+    test('speech cleanup preserves F♯, NFD Latin, Arabic ZWJ/ZWNJ while stripping Cyrillic U+0301 & ZWJ emoji', () {
+      const display =
+          'За́мок caf\u0065\u0301 café F♯ می‌خواهم ه\u200D https://example.com/path 👨‍👩‍👧🔥 ❤️ [1]';
       final noteStart = display.indexOf('[1]');
       final speech = buildTranslatedSpeechText(display, [
         TextSpanRange(start: noteStart, end: noteStart + 3, style: SpanStyle.noteRef, noteId: 'n1'),
       ]);
-      expect(speech, 'Замок café naïve Łódź über важно example.com');
-      // Verify precomposed accented chars are intact (not decomposed into combining accents).
-      expect(speech.contains('café'), isTrue);
-      expect(speech.contains('\u0301'), isFalse);
+      expect(speech, 'Замок caf\u0065\u0301 café F♯ می‌خواهم ه\u200D example.com');
+      expect(speech.contains('F♯'), isTrue);
+      expect(speech.contains('caf\u0065\u0301'), isTrue);
+      expect(speech.contains('می‌خواهم'), isTrue);
+      expect(speech.contains('ه\u200D'), isTrue);
+      expect(speech.contains('Замок'), isTrue);
+
+      // Verify speechText on source blocks matches the exact same Cyrillic-only stress rule.
+      const nfdLatinBlock = Block(index: 0, kind: BlockKind.paragraph, text: 'До́м caf\u0065\u0301');
+      expect(speechText(nfdLatinBlock).text, 'Дом caf\u0065\u0301');
     });
   });
 
-  group('Window validation: firing and silent cases (FR-4, SC-3)', () {
+  group('Universal validation: structural invariants without language fitting (Spec 006 R1, SC-2)', () {
     test('rejects 1:1 ID mismatch and empty spoken block', () {
       const b1 = Block(index: 10, kind: BlockKind.paragraph, text: 'Hello world.');
       const b2 = Block(index: 11, kind: BlockKind.paragraph, text: 'Second paragraph.');
@@ -113,82 +121,109 @@ void main() {
       expect(emptyOut.validation.ok, isFalse);
     });
 
-    test('locale-normalized numbers: silent on 1,250.5 vs 1 250,5 and single-digit words; fires on altered numbers', () {
-      const src = Block(index: 0, kind: BlockKind.paragraph, text: 'In 2026 we paid 1,250.50 dollars for 3 books.');
-      final enc = [encodeBlockForTranslation(src)];
-
-      final silent = validateAndDecodeWindow(
-        sourceBlocks: const [src],
-        encodedBlocks: enc,
-        translatedById: const {0: 'В 2026 году мы заплатили 1 250,5 доллара за три книги.'},
-        sourceLang: 'en',
-        targetLang: 'ru',
+    test('accepts idiomatic decades, Arabic numerals, and spelled-number -> digits (>60 scalars)', () {
+      // Exact Block 333 scenario from SM_S948B screenshot:
+      const srcDecades = Block(
+        index: 333,
+        kind: BlockKind.paragraph,
+        text: 'В 1950-х, 1960-х, 1970-х и 1990-х годах за 50 лет экономика изменилась.',
+      );
+      final plRes = validateAndDecodeWindow(
+        sourceBlocks: const [srcDecades],
+        encodedBlocks: [encodeBlockForTranslation(srcDecades)],
+        translatedById: const {333: 'W latach 50., 60., 70. i 90. przez 50 lat gospodarka się zmieniła.'},
+        sourceLang: 'ru',
+        targetLang: 'pl',
         contextSnippets: const [],
       );
-      expect(silent.validation.ok, isTrue);
+      expect(plRes.validation.ok, isTrue);
 
-      final firing = validateAndDecodeWindow(
-        sourceBlocks: const [src],
-        encodedBlocks: enc,
-        translatedById: const {0: 'В 1999 году мы заплатили 1 250,5 доллара за три книги.'},
+      // Spelled-out large number -> compact digits (< 0.12x ratio -> warning, NOT hard error):
+      const srcSpelled = Block(
+        index: 1,
+        kind: BlockKind.paragraph,
+        text: 'nine hundred and ninety-nine thousand nine hundred and ninety-nine',
+      );
+      final compactRes = validateAndDecodeWindow(
+        sourceBlocks: const [srcSpelled],
+        encodedBlocks: [encodeBlockForTranslation(srcSpelled)],
+        translatedById: const {1: '999999'},
         sourceLang: 'en',
-        targetLang: 'ru',
+        targetLang: 'ja',
         contextSnippets: const [],
       );
-      expect(firing.validation.ok, isFalse);
+      expect(compactRes.validation.ok, isTrue);
+      expect(compactRes.validation.warnings, isNotEmpty);
+
+      // Arabic digits & concise Japanese without language-specific allowlist:
+      const srcAr = Block(index: 2, kind: BlockKind.paragraph, text: 'В 1950 году город вырос.');
+      final arRes = validateAndDecodeWindow(
+        sourceBlocks: const [srcAr],
+        encodedBlocks: [encodeBlockForTranslation(srcAr)],
+        translatedById: const {2: 'في عام ١٩٥٠ نمت المدينة؟'},
+        sourceLang: 'ru',
+        targetLang: 'ar',
+        contextSnippets: const [],
+      );
+      expect(arRes.validation.ok, isTrue);
     });
 
-    test('CJK <-> European length bounds allow valid concise CJK (silent) and reject extreme truncation (firing)', () {
-      final src = Block(index: 0, kind: BlockKind.paragraph, text: 'A detailed description of the autumn harbor at dusk. ' * 2);
+    test('length ratios are non-blocking warnings while runaway cap rejects degenerate output loops', () {
+      final src = Block(index: 0, kind: BlockKind.paragraph, text: 'A detailed harbor scene at dusk. ' * 3);
       final enc = [encodeBlockForTranslation(src)];
 
-      final cjkSilent = validateAndDecodeWindow(
+      final shortConcise = validateAndDecodeWindow(
         sourceBlocks: [src],
         encodedBlocks: enc,
-        translatedById: {0: '黄昏时分秋日港口的详细景象与船只轮廓。'}, // ~20 chars for 106-char English (~0.19x, valid CJK)
+        translatedById: const {0: '黄昏港口。'},
         sourceLang: 'en',
-        targetLang: 'zh',
+        targetLang: 'ja',
         contextSnippets: const [],
       );
-      expect(cjkSilent.validation.ok, isTrue);
+      expect(shortConcise.validation.ok, isTrue);
+      expect(shortConcise.validation.warnings, isNotEmpty);
 
-      final euroTruncated = validateAndDecodeWindow(
+      final runaway = validateAndDecodeWindow(
         sourceBlocks: [src],
         encodedBlocks: enc,
-        translatedById: {0: 'Гавань.'}, // 7 chars for 106-char European->European (< 0.30x)
+        translatedById: {0: 'word ' * 600},
         sourceLang: 'en',
         targetLang: 'ru',
         contextSnippets: const [],
       );
-      expect(euroTruncated.validation.ok, isFalse);
+      expect(runaway.validation.ok, isFalse);
     });
 
-    test('valid repeated phrases pass as warning (silent) while context leakage fires unless TM phrase', () {
-      const src = Block(index: 5, kind: BlockKind.paragraph, text: 'Yes, yes, yes, yes, he repeated across the silent hall.');
-      final enc = [encodeBlockForTranslation(src)];
-      final repeatedOk = validateAndDecodeWindow(
-        sourceBlocks: const [src],
-        encodedBlocks: enc,
-        translatedById: const {5: 'Да, да, да, да, да, да, повторил он через тихий зал.'},
+    test('repeated refrains paired with sourceContextSnippets pass while foreign context leaks fail', () {
+      const refrainSrc = 'Through every storm and every silent winter night we carried the lantern.';
+      const otherSrc = 'He walked silently away from the pier.';
+      const targetLine = 'Через каждую бурю и каждую тихую зимнюю ночь мы несли фонарь.';
+
+      // Legitimate refrain: prior block had identical source, so target repetition is NOT context leakage.
+      final refrainRes = validateAndDecodeWindow(
+        sourceBlocks: const [Block(index: 5, kind: BlockKind.paragraph, text: refrainSrc)],
+        encodedBlocks: [encodeBlockForTranslation(const Block(index: 5, kind: BlockKind.paragraph, text: refrainSrc))],
+        translatedById: const {5: targetLine},
         sourceLang: 'en',
         targetLang: 'ru',
-        contextSnippets: const ['Предыдущий длинный контекстный абзац из прошлой сцены книги.'],
+        contextSnippets: const [targetLine],
+        sourceContextSnippets: const [refrainSrc],
       );
-      expect(repeatedOk.validation.ok, isTrue);
+      expect(refrainRes.validation.ok, isTrue);
 
+      // Actual context leak: current source is unrelated, yet output repeats previous translation.
       final leaked = validateAndDecodeWindow(
-        sourceBlocks: const [src],
-        encodedBlocks: enc,
-        translatedById: const {
-          5: 'Предыдущий длинный контекстный абзац из прошлой сцены книги. Да, повторил он.',
-        },
+        sourceBlocks: const [Block(index: 5, kind: BlockKind.paragraph, text: otherSrc)],
+        encodedBlocks: [encodeBlockForTranslation(const Block(index: 5, kind: BlockKind.paragraph, text: otherSrc))],
+        translatedById: const {5: '$targetLine Он тихо ушёл.'},
         sourceLang: 'en',
         targetLang: 'ru',
-        contextSnippets: const ['Предыдущий длинный контекстный абзац из прошлой сцены книги.'],
+        contextSnippets: const [targetLine],
+        sourceContextSnippets: const [refrainSrc],
       );
       expect(leaked.validation.ok, isFalse);
 
-      // Exempt when the long phrase is a canonical TranslationMemory entry.
+      // Exempt when phrase is in TranslationMemory.
       final mem = TranslationMemory(
         actionsIdioms: const [
           ActionIdiomEntry(
@@ -199,8 +234,8 @@ void main() {
         ],
       );
       final tmExempt = validateAndDecodeWindow(
-        sourceBlocks: const [src],
-        encodedBlocks: enc,
+        sourceBlocks: const [Block(index: 5, kind: BlockKind.paragraph, text: otherSrc)],
+        encodedBlocks: [encodeBlockForTranslation(const Block(index: 5, kind: BlockKind.paragraph, text: otherSrc))],
         translatedById: const {5: 'Великая нерушимая клятва железного стража северной башни.'},
         sourceLang: 'en',
         targetLang: 'ru',
@@ -210,7 +245,7 @@ void main() {
       expect(tmExempt.validation.ok, isTrue);
     });
 
-    test('literal double brackets escaped to &#91;&#91; do not fail numeric validation', () {
+    test('literal double brackets escaped to &#91;&#91; survive cleanly', () {
       const src = Block(index: 0, kind: BlockKind.paragraph, text: 'Code uses [[double brackets]] safely.');
       final enc = [encodeBlockForTranslation(src)];
       expect(enc.single.encodedText, contains('&#91;&#91;'));

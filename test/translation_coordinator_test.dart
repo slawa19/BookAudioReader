@@ -83,8 +83,11 @@ void main() {
       coord.ensureBlockTranslated(book, 0, targetLang: 'ru'),
       coord.ensureBlockTranslated(book, 0, targetLang: 'ru'),
     ]);
+    // Window 0 returns immediately; window 1 prefetch runs asynchronously off the critical path.
     expect(results[0].blocks.containsKey(0), isTrue);
-    expect(results[0].blocks.containsKey(2), isTrue); // prefetched window in ch 0
+    await coord.waitForPrefetches();
+    final afterPrefetch = await store.loadChapter(book.id, 0, targetLang: 'ru', parserVersion: book.parserVersion);
+    expect(afterPrefetch?.blocks.containsKey(2), isTrue); // prefetched window in ch 0
     expect(engine.calls.length, 2); // window 0 + window 1; does not cross into ch 1
     expect(engine.calls[1].request.userPrompt, contains('[CHAPTER GLOSSARY SO FAR]'));
     expect(engine.calls[1].request.userPrompt, contains('Warden => Страж [MUST DIFFER FROM: Keeper]'));
@@ -96,16 +99,55 @@ void main() {
     expect(engine.calls.length, 2);
   });
 
+  test('hung or failing lookahead never blocks active window and yields lane to foreground demand (Spec 006 R5)', () async {
+    final book = _sampleBook();
+    var callIdx = 0;
+    final engine = FakeTranslationEngine(
+      manual: true,
+      onTranslate: (req) => TranslationResponse(
+        blocks: {for (final b in req.blocks) b.id: '[ru] ${b.text}'},
+      ),
+    );
+    final coord = TranslationCoordinator(engine: engine, store: store);
+
+    final w0Future = coord.ensureBlockTranslated(book, 0, targetLang: 'ru');
+    while (engine.calls.isEmpty) {
+      await Future<void>.delayed(const Duration(milliseconds: 2));
+    }
+    engine.calls[callIdx++].release(); // release window 0
+
+    // ensureBlockTranslated returns BEFORE releasing window 1 (which stays hung!).
+    final ch0 = await w0Future;
+    expect(ch0.blocks.containsKey(0), isTrue);
+
+    while (engine.calls.length < 2) {
+      await Future<void>.delayed(const Duration(milliseconds: 2));
+    }
+    // call 1 is the hung lookahead prefetch. Foreground request on another chapter/block must not wait for it,
+    // and foreground demand on the same lane must preempt the hung prefetch immediately!
+    final ch1Future = coord.ensureBlockTranslated(book, 4, targetLang: 'ru', prefetchNextWindow: false);
+    while (engine.calls.length < 3) {
+      await Future<void>.delayed(const Duration(milliseconds: 2));
+    }
+    engine.calls[2].release();
+    final ch1 = await ch1Future;
+    expect(ch1.blocks.containsKey(4), isTrue);
+
+    // Release hung prefetch later — it does not crash or re-throw.
+    engine.calls[1].release();
+    await coord.waitForPrefetches();
+  });
+
   test('validation failure retries once then bisects down to single block, preserving committed half (FR-4)', () async {
     const book = _SingleChBook();
     final engine = FakeTranslationEngine(
       onTranslate: (req) {
         if (req.blocks.length == 2) {
-          return const TranslationResponse(blocks: {0: 'Первый блок 2026.', 1: 'Второй блок 7777.'});
+          return const TranslationResponse(blocks: {0: 'Первый блок 2026.', 1: '   '});
         }
         final b = req.blocks.single;
         if (b.id == 0) return const TranslationResponse(blocks: {0: 'Первый блок 2026.'});
-        return const TranslationResponse(blocks: {1: 'Сломанный блок 7777.'});
+        return const TranslationResponse(blocks: {1: '   '});
       },
     );
     final coord = TranslationCoordinator(engine: engine, store: store);
@@ -192,13 +234,103 @@ void main() {
     expect(engine.calls.length, 1);
 
     await coord.deleteBook(book.id);
-    engine.calls.single.release();
-
+    // Settling happens IMMEDIATELY on cancel/delete even BEFORE the orphaned transport future completes.
     await expectLater(
       future,
       throwsA(isA<TranslationError>().having((e) => e.reason, 'reason', TranslationErrorReason.cancelled)),
     );
+    engine.calls.single.release();
+    await Future<void>.delayed(const Duration(milliseconds: 5));
     expect(Directory('${root.path}/books/${book.id}/translations').existsSync(), isFalse);
+  });
+
+  test('cancelBook wakes backoff sleep immediately and frees queue for new target language; note lane is independent (R6)', () async {
+    final stuckEngine = FakeTranslationEngine(manual: true);
+    final coord = TranslationCoordinator(engine: stuckEngine, store: store);
+    final book = _sampleBook();
+
+    final plFuture = coord.ensureBlockTranslated(book, 0, targetLang: 'pl', prefetchNextWindow: false);
+    while (stuckEngine.calls.isEmpty) {
+      await Future<void>.delayed(const Duration(milliseconds: 2));
+    }
+    // Also queue a note translation concurrently: it runs outside the chapter serialization queue!
+    final noteFuture = coord.translateNote(book, 'n1', targetLang: 'de');
+    while (stuckEngine.calls.length < 2) {
+      await Future<void>.delayed(const Duration(milliseconds: 2));
+    }
+    stuckEngine.calls[1].release();
+    final note = await noteFuture;
+    expect(note.blocks.single.displayText, contains('[de]'));
+
+    // Cancel pl while stuckEngine.calls[0] is still hung, and verify pl settles immediately.
+    coord.cancelBook(book.id);
+    await expectLater(
+      plFuture,
+      throwsA(isA<TranslationError>().having((e) => e.reason, 'reason', TranslationErrorReason.cancelled)),
+    );
+    stuckEngine.calls[0].release();
+  });
+
+  test('GeminiTranslationEngine maps PROHIBITED_CONTENT to safety and MAX_TOKENS triggers coordinator bisection (R3)', () async {
+    var calls = 0;
+    final client = MockClient((req) async {
+      calls++;
+      final decoded = jsonDecode(req.body) as Map<String, Object?>;
+      final promptText = (((decoded['contents']! as List).first as Map)['parts']! as List).first['text'] as String;
+      if (calls <= 2) {
+        return http.Response.bytes(
+          utf8.encode(jsonEncode({'candidates': [{'finishReason': 'MAX_TOKENS'}]})),
+          200,
+        );
+      }
+      final ids = RegExp(r'"id":(\d+)').allMatches(promptText).map((m) => int.parse(m.group(1)!)).toList();
+      return http.Response.bytes(
+        utf8.encode(jsonEncode({
+          'candidates': [
+            {
+              'finishReason': 'STOP',
+              'content': {
+                'parts': [
+                  {
+                    'text': jsonEncode({
+                      'blocks': [
+                        for (final id in ids) {'id': id, 'text': 'Split block $id.'},
+                      ],
+                      'memoryDelta': <String, Object?>{},
+                    }),
+                  },
+                ],
+              },
+            },
+          ],
+        })),
+        200,
+      );
+    });
+    final coord = TranslationCoordinator(
+      engine: GeminiTranslationEngine(apiKey: 'k', transport: client),
+      store: store,
+    );
+    final res = await coord.ensureBlockTranslated(_SingleChBook().value, 0, targetLang: 'ru', prefetchNextWindow: false);
+    expect(res.blocks.keys, containsAll([0, 1]));
+    expect(calls, 4); // 2 attempts at size-2 hit MAX_TOKENS -> bisected into 2 size-1 calls!
+
+    final prohibitedClient = MockClient((_) async => http.Response.bytes(
+          utf8.encode(jsonEncode({'candidates': [{'finishReason': 'PROHIBITED_CONTENT'}]})),
+          200,
+        ));
+    await expectLater(
+      GeminiTranslationEngine(apiKey: 'k', transport: prohibitedClient).translateWindow(
+        const TranslationWindowRequest(
+          sourceLang: 'en',
+          targetLang: 'ru',
+          systemInstruction: 's',
+          userPrompt: 'u',
+          blocks: [TranslationBlockInput(id: 0, text: 'x')],
+        ),
+      ),
+      throwsA(isA<TranslationError>().having((e) => e.reason, 'reason', TranslationErrorReason.safety)),
+    );
   });
 
   test('lazy footnote translation caches per (bookId, parserVersion, targetLang, noteId) and retranslateChapter refreshes', () async {
