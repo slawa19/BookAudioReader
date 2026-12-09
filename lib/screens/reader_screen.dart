@@ -13,6 +13,8 @@ import '../playback/narration.dart';
 import '../reader/book_page.dart';
 import '../reader/page_style.dart';
 import '../reader/pagination.dart';
+import '../translation/coordinator.dart';
+import '../translation/engine.dart';
 import '../translation/quotes.dart';
 import 'common.dart';
 import 'player_panel.dart';
@@ -69,10 +71,13 @@ class ReaderScreenState extends State<ReaderScreen> {
   double? _sliderDrag;
   NarrationState _lastState = NarrationState.idle;
   /// Translated blocks & speech texts loaded on demand.
-  StreamSubscription<({String bookId, String targetLang, int chapterIndex})>? _translationSub;
-  Map<int, Block> _translatedBlocks = const {};
-  Map<int, String> _translatedSpeech = const {};
+  StreamSubscription<ChapterUpdateEvent>? _translationSub;
+  Map<int, Block> _translatedBlocks = {};
+  Map<int, String> _translatedSpeech = {};
+  final Map<int, int> _loadedChapterGens = {};
   String _loadedTranslationLang = '';
+  String? _localeCode;
+  int _loadSeq = 0;
   int _translationRevision = 0;
   bool _translatingVisible = false;
   String? _translationError;
@@ -158,16 +163,86 @@ class ReaderScreenState extends State<ReaderScreen> {
     s.settings.addListener(_rebuild);
     s.library.addListener(_rebuild);
     _translationSub = s.translator?.onChapterUpdated.listen((e) {
-      if (mounted && e.bookId == book.id && e.targetLang == _effectiveTargetLang()) {
-        unawaited(_loadCachedTranslationsForCurrent());
+      if (!mounted || e.bookId != book.id || e.targetLang != _effectiveTargetLang()) return;
+      if (e.invalidated) {
+        final ch = book.chapters[e.chapterIndex];
+        setState(() {
+          final nextBlocks = Map<int, Block>.of(_translatedBlocks);
+          final nextSpeech = Map<int, String>.of(_translatedSpeech);
+          for (var i = ch.firstBlock; i < ch.endBlock; i++) {
+            nextBlocks.remove(i);
+            nextSpeech.remove(i);
+          }
+          _loadedChapterGens.remove(e.chapterIndex);
+          _translatedBlocks = nextBlocks;
+          _translatedSpeech = nextSpeech;
+          _translationRevision++;
+        });
+        if (s.library.bookViewMode(book.id) != ViewMode.original) {
+          unawaited(_ensureVisibleWindowTranslated());
+        }
+        return;
+      }
+      if (s.library.bookViewMode(book.id) != ViewMode.original) {
+        unawaited(_reloadSingleChapter(e.chapterIndex, e.targetLang, e.generation));
       }
     });
     setImmersive(true);
   }
 
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _localeCode = Localizations.maybeLocaleOf(context)?.languageCode;
+  }
+
   String _effectiveTargetLang() {
-    final code = Localizations.maybeLocaleOf(context)?.languageCode ?? s.settings.language ?? 'en';
+    final code = _localeCode ?? s.settings.language ?? 'en';
     return s.effectiveTranslationLanguage(code);
+  }
+
+  Future<void> _reloadSingleChapter(int chapterIndex, String lang, int eventGen) async {
+    final tr = s.translator;
+    if (tr == null || !mounted) return;
+    final seq = _loadSeq;
+    final ch = await tr.store.loadChapter(
+      book.id,
+      chapterIndex,
+      targetLang: lang,
+      parserVersion: book.parserVersion,
+    );
+    if (!mounted || seq != _loadSeq || lang != _effectiveTargetLang()) return;
+    if (s.library.bookViewMode(book.id) == ViewMode.original) return;
+    final currentGen = tr.chapterGenerationOf(book.id, lang, chapterIndex);
+    if (currentGen != eventGen) return;
+    final chRange = book.chapters[chapterIndex];
+    setState(() {
+      final nextBlocks = Map<int, Block>.of(_translatedBlocks);
+      final nextSpeech = Map<int, String>.of(_translatedSpeech);
+      for (var i = chRange.firstBlock; i < chRange.endBlock; i++) {
+        nextBlocks.remove(i);
+        nextSpeech.remove(i);
+      }
+      if (ch != null) {
+        for (final entry in ch.blocks.entries) {
+          final orig = book.blocks[entry.key];
+          nextBlocks[entry.key] = Block(
+            index: orig.index,
+            kind: orig.kind,
+            text: entry.value.displayText,
+            spans: entry.value.spans,
+            imageId: orig.imageId,
+          );
+          nextSpeech[entry.key] = entry.value.speechText;
+        }
+      }
+      _loadedTranslationLang = lang;
+      _loadedChapterGens[chapterIndex] = currentGen;
+      _translatedBlocks = nextBlocks;
+      _translatedSpeech = nextSpeech;
+      _translationRevision++;
+      _translationError = null;
+    });
   }
 
   Future<void> _loadCachedTranslationsForCurrent({bool ensureVisible = false}) async {
@@ -176,15 +251,23 @@ class ReaderScreenState extends State<ReaderScreen> {
     final viewMode = s.library.bookViewMode(book.id);
     if (viewMode == ViewMode.original) return;
     final lang = _effectiveTargetLang();
+    final seq = ++_loadSeq;
     final map = <int, Block>{};
     final speechMap = <int, String>{};
+    final gens = <int, int>{};
     for (var c = 0; c < book.chapters.length; c++) {
+      final genBefore = tr.chapterGenerationOf(book.id, lang, c);
       final ch = await tr.store.loadChapter(
         book.id,
         c,
         targetLang: lang,
         parserVersion: book.parserVersion,
       );
+      if (!mounted || seq != _loadSeq || lang != _effectiveTargetLang()) return;
+      if (tr.chapterGenerationOf(book.id, lang, c) != genBefore) {
+        continue;
+      }
+      gens[c] = genBefore;
       if (ch == null) continue;
       for (final entry in ch.blocks.entries) {
         final orig = book.blocks[entry.key];
@@ -198,9 +281,13 @@ class ReaderScreenState extends State<ReaderScreen> {
         speechMap[entry.key] = entry.value.speechText;
       }
     }
-    if (!mounted) return;
+    if (!mounted || seq != _loadSeq || lang != _effectiveTargetLang()) return;
+    if (s.library.bookViewMode(book.id) == ViewMode.original) return;
     setState(() {
       _loadedTranslationLang = lang;
+      _loadedChapterGens
+        ..clear()
+        ..addAll(gens);
       _translatedBlocks = map;
       _translatedSpeech = speechMap;
       _translationRevision++;
@@ -249,15 +336,26 @@ class ReaderScreenState extends State<ReaderScreen> {
       });
     }
     try {
-      await tr.ensureBlockTranslated(book, blockIdx, targetLang: lang);
-      await _loadCachedTranslationsForCurrent();
+      await tr.ensureBlockTranslated(book, blockIdx, targetLang: lang, interactive: true);
+      if (mounted && _inFlightVisibleKey == flightKey) {
+        final c = book.chapterOf(blockIdx);
+        await _reloadSingleChapter(c, lang, tr.chapterGenerationOf(book.id, lang, c));
+      }
+    } on TranslationError catch (e) {
+      if (mounted &&
+          e.reason != TranslationErrorReason.cancelled &&
+          _inFlightVisibleKey == flightKey) {
+        setState(() => _translationError = e.message);
+      }
     } catch (e) {
-      if (mounted) {
+      if (mounted && _inFlightVisibleKey == flightKey) {
         setState(() => _translationError = e.toString());
       }
     } finally {
-      if (_inFlightVisibleKey == flightKey) _inFlightVisibleKey = null;
-      if (mounted) setState(() => _translatingVisible = false);
+      if (_inFlightVisibleKey == flightKey) {
+        _inFlightVisibleKey = null;
+        if (mounted) setState(() => _translatingVisible = false);
+      }
     }
   }
 
@@ -283,12 +381,25 @@ class ReaderScreenState extends State<ReaderScreen> {
   }
 
   void _rebuild() {
-    if (mounted) {
-      setState(() {});
-      if (s.library.bookViewMode(book.id) != ViewMode.original &&
-          _loadedTranslationLang != _effectiveTargetLang()) {
-        unawaited(_loadCachedTranslationsForCurrent(ensureVisible: true));
-      }
+    if (!mounted) return;
+    final currentLang = _effectiveTargetLang();
+    final langChanged =
+        _loadedTranslationLang.isNotEmpty && _loadedTranslationLang != currentLang;
+    if (langChanged) {
+      _loadSeq++;
+      _inFlightVisibleKey = null;
+      _translatingVisible = false;
+      _translationError = null;
+      _loadedChapterGens.clear();
+      _translatedBlocks = {};
+      _translatedSpeech = {};
+      _loadedTranslationLang = '';
+      _translationRevision++;
+    }
+    setState(() {});
+    if (s.library.bookViewMode(book.id) != ViewMode.original &&
+        _loadedTranslationLang != currentLang) {
+      unawaited(_loadCachedTranslationsForCurrent(ensureVisible: true));
     }
   }
 
@@ -1124,15 +1235,16 @@ class ReaderScreenState extends State<ReaderScreen> {
       });
     }
     final lang = _effectiveTargetLang();
+    final langMatches = _loadedTranslationLang == lang;
     final result = await _push<QuoteBuilderResult>(
       QuoteBuilderScreen(
         services: s,
         book: book,
         initialSpan: span,
-        translatedBlocks: _translatedBlocks,
-        translatedSpeech: _translatedSpeech,
+        translatedBlocks: langMatches ? _translatedBlocks : const {},
+        translatedSpeech: langMatches ? _translatedSpeech : const {},
         targetLang: lang,
-        spanIsTranslated: spanIsTranslated,
+        spanIsTranslated: spanIsTranslated && langMatches,
         fullBlockSpan: fullBlockSpan,
       ),
     );

@@ -72,8 +72,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       if (next != s.settings.language) {
         s.settings.language = next;
         if (s.settings.translationLanguage == null) {
-          final activeId = s.narration.bookId;
-          if (activeId != null) s.translator?.cancelBook(activeId);
+          s.translator?.cancelAll();
           s.narration.restartSession();
         }
       }
@@ -89,8 +88,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       final next = picked.isEmpty ? null : picked;
       if (next != s.settings.translationLanguage) {
         s.settings.translationLanguage = next;
-        final activeId = s.narration.bookId;
-        if (activeId != null) s.translator?.cancelBook(activeId);
+        s.translator?.cancelAll();
         s.narration.restartSession();
       }
     }

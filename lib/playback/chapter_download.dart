@@ -47,7 +47,7 @@ class ChapterDownloadTask {
   final String bookId;
   final int chapter;
   final VoiceProfile profile;
-  final double totalSeconds;
+  double totalSeconds;
   double readySeconds;
   DownloadStatus status = DownloadStatus.running;
 

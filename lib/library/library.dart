@@ -123,6 +123,8 @@ abstract class Library extends ChangeNotifier {
     required String modelId,
     required int audioTokens,
     required int inputTokens,
+    int outputTokens = 0,
+    int cachedInputTokens = 0,
     DateTime? at,
   }) async =>
       throw UnsupportedError('Recording usage is not implemented in this library');

@@ -11,6 +11,8 @@ import '../library/library.dart';
 import '../playback/chapter_download.dart';
 import '../playback/narration.dart';
 import '../reader/page_style.dart';
+import '../translation/coordinator.dart';
+import '../translation/engine.dart';
 import '../translation/quotes.dart';
 import '../tts/book_language.dart';
 import '../tts/voices.dart';
@@ -83,14 +85,22 @@ class _QuoteBuilderScreenState extends State<QuoteBuilderScreen> {
   Duration _previewTotal = Duration.zero;
   int _previewSession = 0;
   StreamSubscription<({bool playing, Duration position, Duration duration, bool failed})>? _previewSub;
+  StreamSubscription<ChapterUpdateEvent>? _chapterSub;
   Timer? _previewSimTimer;
+  String? _localeCode;
 
   AppServices get s => widget.services;
   Book get book => widget.book;
 
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _localeCode = Localizations.maybeLocaleOf(context)?.languageCode;
+  }
+
   String _resolvedLang(BuildContext context) =>
       widget.targetLang ??
-      s.effectiveTranslationLanguage(Localizations.maybeLocaleOf(context)?.languageCode ?? 'en');
+      s.effectiveTranslationLanguage(_localeCode ?? 'en');
 
   bool _canTranslateBook(BuildContext context) {
     if (s.translator == null) return false;
@@ -204,6 +214,7 @@ class _QuoteBuilderScreenState extends State<QuoteBuilderScreen> {
     _bilingual = viewMode == ViewMode.bilingual;
     _audioSource = s.library.bookNarrationSource(book.id);
     _initSpans();
+    _chapterSub = s.translator?.onChapterUpdated.listen(_onChapterUpdated);
     if (_primaryUseTranslation) {
       unawaited(_ensureParentTranslation());
     }
@@ -211,8 +222,62 @@ class _QuoteBuilderScreenState extends State<QuoteBuilderScreen> {
 
   @override
   void dispose() {
+    unawaited(_chapterSub?.cancel());
     _stopAudioPreview(updateUi: false);
     super.dispose();
+  }
+
+  void _onChapterUpdated(ChapterUpdateEvent e) {
+    if (!mounted || e.bookId != book.id || e.targetLang != _resolvedLang(context)) return;
+    if (e.invalidated) {
+      final ch = book.chapters[e.chapterIndex];
+      setState(() {
+        for (var i = ch.firstBlock; i < ch.endBlock; i++) {
+          _translatedBlocks.remove(i);
+          _translatedSpeech.remove(i);
+        }
+        _transSpan = null;
+      });
+      if (_primaryUseTranslation) {
+        unawaited(_ensureParentTranslation());
+      }
+      return;
+    }
+    final firstCh = book.chapterOf(_origSpan.startBlock);
+    final lastCh = book.chapterOf(_origSpan.endBlock);
+    if (e.chapterIndex >= firstCh && e.chapterIndex <= lastCh) {
+      unawaited(_refreshQuoteChapterFromStore(e.chapterIndex, e.targetLang));
+    }
+  }
+
+  Future<void> _refreshQuoteChapterFromStore(int chapterIndex, String lang) async {
+    final tr = s.translator;
+    if (tr == null || !mounted) return;
+    final ch = await tr.store.loadChapter(
+      book.id,
+      chapterIndex,
+      targetLang: lang,
+      parserVersion: book.parserVersion,
+    );
+    if (!mounted || ch == null || lang != _resolvedLang(context)) return;
+    setState(() {
+      for (final entry in ch.blocks.entries) {
+        final orig = book.blocks[entry.key];
+        _translatedBlocks[entry.key] = Block(
+          index: orig.index,
+          kind: orig.kind,
+          text: entry.value.displayText,
+          spans: entry.value.spans,
+          imageId: orig.imageId,
+        );
+        _translatedSpeech[entry.key] = entry.value.speechText;
+      }
+      if (!_userEditedSpan && _transSpan == null && _isRangeTranslated(_origSpan)) {
+        _transSpan = widget.fullBlockSpan
+            ? _fullBlockSpanFor(_origSpan.startBlock, _translatedBlocks)
+            : _deriveTranslatedFromOriginal(_origSpan);
+      }
+    });
   }
 
   void _initSpans() {
@@ -252,7 +317,13 @@ class _QuoteBuilderScreenState extends State<QuoteBuilderScreen> {
     try {
       for (var b = range.startBlock; b <= range.endBlock && b < book.blocks.length; b++) {
         if (!book.blocks[b].isSpoken || _translatedBlocks.containsKey(b)) continue;
-        final ch = await tr.ensureBlockTranslated(book, b, targetLang: lang, prefetchNextWindow: false);
+        final ch = await tr.ensureBlockTranslated(
+          book,
+          b,
+          targetLang: lang,
+          prefetchNextWindow: false,
+          interactive: true,
+        );
         if (!mounted) return;
         setState(() {
           for (final e in ch.blocks.entries) {
@@ -274,6 +345,10 @@ class _QuoteBuilderScreenState extends State<QuoteBuilderScreen> {
             _transSpan = extractQuoteText(book, _transSpan!, translatedBlocks: _translatedBlocks).clampedSpan;
           }
         });
+      }
+    } on TranslationError catch (e) {
+      if (mounted && e.reason != TranslationErrorReason.cancelled) {
+        setState(() => _error = e.message);
       }
     } catch (e) {
       if (mounted) setState(() => _error = e.toString());

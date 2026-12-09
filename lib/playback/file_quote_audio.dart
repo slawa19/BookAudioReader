@@ -13,6 +13,12 @@ import '../tts/voices.dart';
 import 'quote_audio.dart';
 
 class FileQuoteAudioResolver implements QuoteAudioResolver {
+  static const _retryDelays = [
+    Duration(seconds: 1),
+    Duration(seconds: 2),
+    Duration(seconds: 4),
+  ];
+
   FileQuoteAudioResolver({
     required this.root,
     required this.audio,
@@ -21,7 +27,9 @@ class FileQuoteAudioResolver implements QuoteAudioResolver {
     required this.library,
     this.maxCachedClipsPerBook = 20,
     DateTime Function()? clock,
-  }) : _clock = clock ?? DateTime.now;
+    Future<void> Function(Duration)? wait,
+  }) : _clock = clock ?? DateTime.now,
+       _wait = wait ?? Future<void>.delayed;
 
   final Directory root;
   final AudioStore audio;
@@ -30,6 +38,7 @@ class FileQuoteAudioResolver implements QuoteAudioResolver {
   final Library library;
   final int maxCachedClipsPerBook;
   final DateTime Function() _clock;
+  final Future<void> Function(Duration) _wait;
 
   final Map<String, Future<QuoteAudioClip>> _inFlight = {};
   int _globalGen = 0;
@@ -97,7 +106,26 @@ class FileQuoteAudioResolver implements QuoteAudioResolver {
     final startBookGen = _bookGens[book.id] ?? 0;
 
     final future = () async {
-      final result = await engine.synthesize(speechText, profile);
+      late final TtsResult result;
+      var retry = 0;
+      while (true) {
+        if (startGlobalGen != _globalGen || startBookGen != (_bookGens[book.id] ?? 0)) {
+          throw StateError('Quote audio write cancelled');
+        }
+        try {
+          result = await engine.synthesize(speechText, profile);
+          break;
+        } on TemporaryTtsError {
+          if (startGlobalGen != _globalGen || startBookGen != (_bookGens[book.id] ?? 0)) {
+            throw StateError('Quote audio write cancelled');
+          }
+          if (retry >= _retryDelays.length) rethrow;
+          await _wait(_retryDelays[retry++]);
+          if (startGlobalGen != _globalGen || startBookGen != (_bookGens[book.id] ?? 0)) {
+            throw StateError('Quote audio write cancelled');
+          }
+        }
+      }
       await library.recordUsage(
         modelId: profile.model,
         audioTokens: result.usage.audioTokens,

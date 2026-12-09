@@ -190,10 +190,21 @@ class FileTranslationStore implements TranslationStore {
     String bookId,
     int chapterIndex, {
     required String targetLang,
+    int? parserVersion,
+    int? fromBlock,
+    int? toBlock,
   }) {
     return _serialized('$bookId::$targetLang', () async {
       final file = _chapterFile(bookId, targetLang, chapterIndex);
       if (await file.exists()) await file.delete();
+      if (parserVersion != null && fromBlock != null && toBlock != null) {
+        final memFile = _memoryFile(bookId, targetLang);
+        if (await memFile.exists()) {
+          final mem = await loadMemory(bookId, targetLang: targetLang, parserVersion: parserVersion);
+          mem.purgeBlockRange(fromBlock, toBlock);
+          _writeJsonAtomicSync(memFile, {'parserVersion': parserVersion, 'targetLang': targetLang, ...mem.toJson()});
+        }
+      }
     });
   }
 

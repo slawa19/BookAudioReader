@@ -28,14 +28,19 @@ class TranslationMemory {
     styleCard: styleCard,
   );
 
-  /// Merges [delta] enforcing canonical first-seen-wins immutability.
-  /// Existing canonical source -> target mappings are never overwritten; only new aliases/contrasts or genuinely
-  /// unseen entries are appended with [firstSeenBlock].
+  /// Merges [delta] enforcing canonical first-seen-wins immutability, except when an existing entry's
+  /// [firstSeenBlock] falls inside `[supersedeFromBlock, supersedeToBlock)` during an explicit chapter retranslation.
+  /// Newly appended aliases and contrast terms record their own [firstSeenBlock] provenance for spoiler-safe recaps.
   TranslationMemoryDelta merge(
     TranslationMemoryDelta delta, {
     required int firstSeenBlock,
     bool allowStyleRefinement = false,
+    int? supersedeFromBlock,
+    int? supersedeToBlock,
   }) {
+    bool canSupersede(int b) =>
+        supersedeFromBlock != null && supersedeToBlock != null && b >= supersedeFromBlock && b < supersedeToBlock;
+
     final addedEntities = <EntityEntry>[];
     final addedTerms = <TermEntry>[];
     final addedActions = <ActionIdiomEntry>[];
@@ -49,10 +54,12 @@ class TranslationMemory {
       if (key.isEmpty || incoming.target.trim().isEmpty) continue;
       final idx = entityIndex[key];
       if (idx == null) {
+        final cleanedAliases = [for (final a in incoming.aliases) if (a.trim().isNotEmpty) a.trim()];
         final entry = EntityEntry(
           source: incoming.source.trim(),
           target: incoming.target.trim(),
-          aliases: [for (final a in incoming.aliases) if (a.trim().isNotEmpty) a.trim()],
+          aliases: cleanedAliases,
+          aliasBlocks: {for (final a in cleanedAliases) a: firstSeenBlock},
           genderNote: incoming.genderNote.trim(),
           firstSeenBlock: firstSeenBlock,
         );
@@ -61,20 +68,34 @@ class TranslationMemory {
         addedEntities.add(entry);
       } else {
         final cur = entities[idx];
+        final superseded = canSupersede(cur.firstSeenBlock);
         final mergedAliases = <String>{...cur.aliases};
+        final nextAliasBlocks = <String, int>{...cur.aliasBlocks};
         for (final a in incoming.aliases) {
           final t = a.trim();
-          if (t.isNotEmpty) mergedAliases.add(t);
+          if (t.isEmpty) continue;
+          if (mergedAliases.add(t)) {
+            nextAliasBlocks[t] = firstSeenBlock;
+          }
         }
-        final nextGender = cur.genderNote.isEmpty ? incoming.genderNote.trim() : cur.genderNote;
-        if (mergedAliases.length != cur.aliases.length || nextGender != cur.genderNote) {
-          entities[idx] = EntityEntry(
+        final incomingGender = incoming.genderNote.trim();
+        final nextTarget = superseded ? incoming.target.trim() : cur.target;
+        final nextGender = (cur.genderNote.isEmpty || (superseded && incomingGender.isNotEmpty))
+            ? incomingGender
+            : cur.genderNote;
+        if (mergedAliases.length != cur.aliases.length ||
+            nextGender != cur.genderNote ||
+            nextTarget != cur.target) {
+          final updated = EntityEntry(
             source: cur.source,
-            target: cur.target,
+            target: nextTarget,
             aliases: mergedAliases.toList(),
+            aliasBlocks: nextAliasBlocks,
             genderNote: nextGender,
             firstSeenBlock: cur.firstSeenBlock,
           );
+          entities[idx] = updated;
+          if (superseded && nextTarget != cur.target) addedEntities.add(updated);
         }
       }
     }
@@ -87,10 +108,12 @@ class TranslationMemory {
       if (key.isEmpty || incoming.target.trim().isEmpty) continue;
       final idx = termIndex[key];
       if (idx == null) {
+        final cleanedContrasts = [for (final c in incoming.contrastWith) if (c.trim().isNotEmpty) c.trim()];
         final entry = TermEntry(
           source: incoming.source.trim(),
           target: incoming.target.trim(),
-          contrastWith: [for (final c in incoming.contrastWith) if (c.trim().isNotEmpty) c.trim()],
+          contrastWith: cleanedContrasts,
+          contrastBlocks: {for (final c in cleanedContrasts) c: firstSeenBlock},
           firstSeenBlock: firstSeenBlock,
         );
         termIndex[key] = terms.length;
@@ -98,18 +121,27 @@ class TranslationMemory {
         addedTerms.add(entry);
       } else {
         final cur = terms[idx];
+        final superseded = canSupersede(cur.firstSeenBlock);
         final mergedContrasts = <String>{...cur.contrastWith};
+        final nextContrastBlocks = <String, int>{...cur.contrastBlocks};
         for (final c in incoming.contrastWith) {
           final t = c.trim();
-          if (t.isNotEmpty) mergedContrasts.add(t);
+          if (t.isEmpty) continue;
+          if (mergedContrasts.add(t)) {
+            nextContrastBlocks[t] = firstSeenBlock;
+          }
         }
-        if (mergedContrasts.length != cur.contrastWith.length) {
-          terms[idx] = TermEntry(
+        final nextTarget = superseded ? incoming.target.trim() : cur.target;
+        if (mergedContrasts.length != cur.contrastWith.length || nextTarget != cur.target) {
+          final updated = TermEntry(
             source: cur.source,
-            target: cur.target,
+            target: nextTarget,
             contrastWith: mergedContrasts.toList(),
+            contrastBlocks: nextContrastBlocks,
             firstSeenBlock: cur.firstSeenBlock,
           );
+          terms[idx] = updated;
+          if (superseded && nextTarget != cur.target) addedTerms.add(updated);
         }
       }
     }
@@ -120,7 +152,8 @@ class TranslationMemory {
     for (final incoming in delta.actionsIdioms) {
       final key = _normKey(incoming.source);
       if (key.isEmpty || incoming.target.trim().isEmpty) continue;
-      if (!actionIndex.containsKey(key)) {
+      final idx = actionIndex[key];
+      if (idx == null) {
         final entry = ActionIdiomEntry(
           source: incoming.source.trim(),
           target: incoming.target.trim(),
@@ -130,11 +163,27 @@ class TranslationMemory {
         actionIndex[key] = actionsIdioms.length;
         actionsIdioms.add(entry);
         addedActions.add(entry);
+      } else if (canSupersede(actionsIdioms[idx].firstSeenBlock)) {
+        final cur = actionsIdioms[idx];
+        final nextTarget = incoming.target.trim();
+        final nextNote = incoming.note.trim().isNotEmpty ? incoming.note.trim() : cur.note;
+        if (nextTarget != cur.target || nextNote != cur.note) {
+          final updated = ActionIdiomEntry(
+            source: cur.source,
+            target: nextTarget,
+            note: nextNote,
+            firstSeenBlock: cur.firstSeenBlock,
+          );
+          actionsIdioms[idx] = updated;
+          addedActions.add(updated);
+        }
       }
     }
 
     final nextStyle = delta.styleCard?.trim();
-    if (nextStyle != null && nextStyle.isNotEmpty && (styleCard.trim().isEmpty || allowStyleRefinement)) {
+    if (nextStyle != null &&
+        nextStyle.isNotEmpty &&
+        (styleCard.trim().isEmpty || allowStyleRefinement || supersedeFromBlock == 0)) {
       styleCard = nextStyle;
       updatedStyle = nextStyle;
     }
@@ -145,6 +194,66 @@ class TranslationMemory {
       actionsIdioms: addedActions,
       styleCard: updatedStyle,
     );
+  }
+
+  /// Removes glossary entries whose [firstSeenBlock] falls inside `[fromBlock, toBlock)`,
+  /// plus individual aliases and contrast hints recorded in that block range (for atomic chapter retranslation, R9).
+  void purgeBlockRange(int fromBlock, int toBlock) {
+    bool inRange(int b) => b >= fromBlock && b < toBlock;
+    entities.removeWhere((e) => inRange(e.firstSeenBlock));
+    for (var i = 0; i < entities.length; i++) {
+      final e = entities[i];
+      if (e.aliasBlocks.isEmpty) continue;
+      final keptAliases = <String>[];
+      final keptBlocks = <String, int>{};
+      var changed = false;
+      for (final a in e.aliases) {
+        final b = e.aliasBlocks[a];
+        if (b != null && inRange(b)) {
+          changed = true;
+          continue;
+        }
+        keptAliases.add(a);
+        if (b != null) keptBlocks[a] = b;
+      }
+      if (changed) {
+        entities[i] = EntityEntry(
+          source: e.source,
+          target: e.target,
+          aliases: keptAliases,
+          aliasBlocks: keptBlocks,
+          genderNote: e.genderNote,
+          firstSeenBlock: e.firstSeenBlock,
+        );
+      }
+    }
+    terms.removeWhere((t) => inRange(t.firstSeenBlock));
+    for (var i = 0; i < terms.length; i++) {
+      final t = terms[i];
+      if (t.contrastBlocks.isEmpty) continue;
+      final keptContrasts = <String>[];
+      final keptBlocks = <String, int>{};
+      var changed = false;
+      for (final c in t.contrastWith) {
+        final b = t.contrastBlocks[c];
+        if (b != null && inRange(b)) {
+          changed = true;
+          continue;
+        }
+        keptContrasts.add(c);
+        if (b != null) keptBlocks[c] = b;
+      }
+      if (changed) {
+        terms[i] = TermEntry(
+          source: t.source,
+          target: t.target,
+          contrastWith: keptContrasts,
+          contrastBlocks: keptBlocks,
+          firstSeenBlock: t.firstSeenBlock,
+        );
+      }
+    }
+    actionsIdioms.removeWhere((a) => inRange(a.firstSeenBlock));
   }
 
   /// Selects a deterministic prompt subset up to [maxEntries], prioritizing active chapter text matches,

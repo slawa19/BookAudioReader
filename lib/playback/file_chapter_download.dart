@@ -41,6 +41,31 @@ class FileChapterDownloads extends ChapterDownloads {
       final key = _cacheKey(e.bookId, e.targetLang, e.chapterIndex);
       _cachedChapters.remove(key);
       _hydratedKeys.remove(key);
+      if (e.invalidated) {
+        if (_task != null &&
+            _task!.bookId == e.bookId &&
+            _task!.chapter == e.chapterIndex &&
+            _taskSource == NarrationSource.translation &&
+            _taskLang == e.targetLang) {
+          if (_task!.status == DownloadStatus.running) {
+            _taskGeneration++;
+            _translating = false;
+            _consumer?.dispose();
+            _consumer = null;
+            _task!.readySeconds = 0;
+            if (_foreground) {
+              unawaited(_prepareAndRefresh());
+            } else {
+              notifyListeners();
+            }
+          } else {
+            notifyListeners();
+          }
+        } else {
+          notifyListeners();
+        }
+        return;
+      }
       if (_task != null &&
           !_translating &&
           _task!.status == DownloadStatus.running &&
@@ -66,7 +91,7 @@ class FileChapterDownloads extends ChapterDownloads {
   final Duration maxActiveRetryTime;
   final int maxConsecutiveFailures;
   final Duration maxSingleAttemptCharge;
-  StreamSubscription<({String bookId, String targetLang, int chapterIndex})>? _chapterSub;
+  StreamSubscription<ChapterUpdateEvent>? _chapterSub;
   final Map<String, ChapterTranslation> _cachedChapters = {};
   final Set<String> _hydratedKeys = {};
   final Set<String> _hydratingKeys = {};
@@ -150,6 +175,8 @@ class FileChapterDownloads extends ChapterDownloads {
         _cachedChapters[key] = loaded;
       }
       notifyListeners();
+    } catch (_) {
+      // Background hydration ignores transient store errors; start/_prepareAndRefresh handles failures.
     } finally {
       _hydratingKeys.remove(key);
     }
@@ -265,7 +292,9 @@ class FileChapterDownloads extends ChapterDownloads {
     if (queue.library.bookNarrationSource(book.id) == NarrationSource.translation &&
         translator != null &&
         !_chapterReadyInTranslation(book, chapter)) {
-      unawaited(_prepareAndRefresh());
+      if (_foreground) {
+        unawaited(_prepareAndRefresh());
+      }
       notifyListeners();
       return;
     }
@@ -273,7 +302,7 @@ class FileChapterDownloads extends ChapterDownloads {
   }
 
   Future<void> _prepareAndRefresh() async {
-    if (_translating) return;
+    if (_translating || !_foreground) return;
     final t = _task;
     final book = _book;
     final tr = translator;
@@ -281,14 +310,29 @@ class FileChapterDownloads extends ChapterDownloads {
     final gen = _taskGeneration;
     final lang = _resolvedLang(book);
     _translating = true;
-    _setAwake(true);
+    _setAwake(_foreground);
     try {
-      final cached = await tr.translateChapterAhead(book, t.chapter, targetLang: lang);
+      final cached = await tr.translateChapterAhead(
+        book,
+        t.chapter,
+        targetLang: lang,
+        shouldContinue: () =>
+            !_disposed && _foreground && gen == _taskGeneration && _task != null && _task!.status == DownloadStatus.running,
+        maxRetryTime: maxActiveRetryTime,
+        maxFailures: maxConsecutiveFailures,
+      );
       if (_disposed || gen != _taskGeneration || _task == null) return;
+      _translating = false;
+      if (!_foreground) {
+        _setAwake(false);
+        notifyListeners();
+        return;
+      }
       final key = _cacheKey(book.id, lang, t.chapter);
       _cachedChapters[key] = cached;
       _hydratedKeys.add(key);
-      _translating = false;
+      t.totalSeconds =
+          _segments(book, t.chapter).fold(0, (sum, s) => sum + s.text.length) * secondsPerChar;
       _refresh();
     } on TranslationError catch (e) {
       if (_disposed || gen != _taskGeneration || _task == null) return;
@@ -303,6 +347,10 @@ class FileChapterDownloads extends ChapterDownloads {
         TranslationErrorReason.invalidKey => TtsErrorReason.invalidKey,
         _ => TtsErrorReason.other,
       }, model: t.profile.model));
+    } catch (e) {
+      if (_disposed || gen != _taskGeneration || _task == null) return;
+      _translating = false;
+      _failed(TtsError(e.toString(), model: t.profile.model));
     }
   }
 
@@ -352,6 +400,11 @@ class FileChapterDownloads extends ChapterDownloads {
       return;
     }
     if (_translating || !_chapterReadyInTranslation(book, t.chapter)) {
+      if (_foreground && t.status == DownloadStatus.running && !_translating) {
+        unawaited(_prepareAndRefresh());
+      } else if (_translating && t.status == DownloadStatus.running) {
+        _setAwake(_foreground);
+      }
       notifyListeners();
       return;
     }
@@ -461,8 +514,10 @@ class FileChapterDownloads extends ChapterDownloads {
   void forget({String? bookId}) {
     if (bookId == null) {
       _cachedChapters.clear();
+      _hydratedKeys.clear();
     } else {
       _cachedChapters.removeWhere((k, _) => k.startsWith('$bookId::'));
+      _hydratedKeys.removeWhere((k) => k.startsWith('$bookId::'));
     }
     if (bookId == null || _task?.bookId == bookId) stop();
   }

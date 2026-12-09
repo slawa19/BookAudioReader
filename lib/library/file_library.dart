@@ -193,12 +193,14 @@ class FileLibrary extends Library {
     required String modelId,
     required int audioTokens,
     required int inputTokens,
+    int outputTokens = 0,
+    int cachedInputTokens = 0,
     DateTime? at,
   }) async {
     // The moment is fixed before waiting for startup and the writer, not by the write time.
     final local = (at ?? _clock()).toLocal();
     final month = DateTime(local.year, local.month);
-    if (audioTokens < 0 || inputTokens < 0) {
+    if (audioTokens < 0 || inputTokens < 0 || outputTokens < 0 || cachedInputTokens < 0) {
       throw ArgumentError('The token count cannot be negative');
     }
     await ready;
@@ -212,6 +214,8 @@ class FileLibrary extends Library {
           modelId: UsageTokens(
             audioTokens: (previous?.audioTokens ?? 0) + audioTokens,
             inputTokens: (previous?.inputTokens ?? 0) + inputTokens,
+            outputTokens: (previous?.outputTokens ?? 0) + outputTokens,
+            cachedInputTokens: (previous?.cachedInputTokens ?? 0) + cachedInputTokens,
           ),
         },
       };

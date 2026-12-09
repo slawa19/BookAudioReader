@@ -66,6 +66,37 @@ class FakeLibrary extends Library {
   final Map<String, ViewMode> _viewModes = {};
   final Map<String, NarrationSource?> _narrationSources = {};
   final Map<String, Book> _books = {};
+  final Map<DateTime, Map<String, UsageTokens>> _usage = {};
+
+  @override
+  Map<DateTime, Map<String, UsageTokens>> get usage => Map.unmodifiable({
+    for (final month in _usage.entries)
+      month.key: Map<String, UsageTokens>.unmodifiable(month.value),
+  });
+
+  @override
+  Future<void> recordUsage({
+    required String modelId,
+    required int audioTokens,
+    required int inputTokens,
+    int outputTokens = 0,
+    int cachedInputTokens = 0,
+    DateTime? at,
+  }) async {
+    final local = (at ?? _now).toLocal();
+    final month = DateTime(local.year, local.month);
+    if (audioTokens < 0 || inputTokens < 0 || outputTokens < 0 || cachedInputTokens < 0) {
+      throw ArgumentError('The token count cannot be negative');
+    }
+    final previous = _usage[month]?[modelId];
+    (_usage[month] ??= {})[modelId] = UsageTokens(
+      audioTokens: (previous?.audioTokens ?? 0) + audioTokens,
+      inputTokens: (previous?.inputTokens ?? 0) + inputTokens,
+      outputTokens: (previous?.outputTokens ?? 0) + outputTokens,
+      cachedInputTokens: (previous?.cachedInputTokens ?? 0) + cachedInputTokens,
+    );
+    notifyListeners();
+  }
 
   /// "Empty shelf" for display (prototype only).
   bool demoEmptyShelf = false;

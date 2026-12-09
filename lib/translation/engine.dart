@@ -9,6 +9,7 @@ class EntityEntry {
     required this.source,
     required this.target,
     this.aliases = const [],
+    this.aliasBlocks = const {},
     this.genderNote = '',
     required this.firstSeenBlock,
   });
@@ -16,6 +17,7 @@ class EntityEntry {
   final String source;
   final String target;
   final List<String> aliases;
+  final Map<String, int> aliasBlocks;
   final String genderNote;
   final int firstSeenBlock;
 
@@ -23,17 +25,24 @@ class EntityEntry {
     'source': source,
     'target': target,
     'aliases': aliases,
+    if (aliasBlocks.isNotEmpty) 'aliasBlocks': aliasBlocks,
     'genderNote': genderNote,
     'firstSeenBlock': firstSeenBlock,
   };
 
-  factory EntityEntry.fromJson(Map<String, Object?> json) => EntityEntry(
-    source: json['source']! as String,
-    target: json['target']! as String,
-    aliases: [for (final a in (json['aliases'] as List<Object?>? ?? const [])) a! as String],
-    genderNote: json['genderNote'] as String? ?? '',
-    firstSeenBlock: json['firstSeenBlock'] as int? ?? 0,
-  );
+  factory EntityEntry.fromJson(Map<String, Object?> json) {
+    final rawAliasBlocks = json['aliasBlocks'] as Map<Object?, Object?>?;
+    return EntityEntry(
+      source: json['source']! as String,
+      target: json['target']! as String,
+      aliases: [for (final a in (json['aliases'] as List<Object?>? ?? const [])) a! as String],
+      aliasBlocks: rawAliasBlocks == null
+          ? const {}
+          : {for (final e in rawAliasBlocks.entries) '${e.key}': (e.value! as num).toInt()},
+      genderNote: json['genderNote'] as String? ?? '',
+      firstSeenBlock: json['firstSeenBlock'] as int? ?? 0,
+    );
+  }
 }
 
 class TermEntry {
@@ -41,27 +50,36 @@ class TermEntry {
     required this.source,
     required this.target,
     this.contrastWith = const [],
+    this.contrastBlocks = const {},
     required this.firstSeenBlock,
   });
 
   final String source;
   final String target;
   final List<String> contrastWith;
+  final Map<String, int> contrastBlocks;
   final int firstSeenBlock;
 
   Map<String, Object?> toJson() => {
     'source': source,
     'target': target,
     'contrastWith': contrastWith,
+    if (contrastBlocks.isNotEmpty) 'contrastBlocks': contrastBlocks,
     'firstSeenBlock': firstSeenBlock,
   };
 
-  factory TermEntry.fromJson(Map<String, Object?> json) => TermEntry(
-    source: json['source']! as String,
-    target: json['target']! as String,
-    contrastWith: [for (final c in (json['contrastWith'] as List<Object?>? ?? const [])) c! as String],
-    firstSeenBlock: json['firstSeenBlock'] as int? ?? 0,
-  );
+  factory TermEntry.fromJson(Map<String, Object?> json) {
+    final rawContrastBlocks = json['contrastBlocks'] as Map<Object?, Object?>?;
+    return TermEntry(
+      source: json['source']! as String,
+      target: json['target']! as String,
+      contrastWith: [for (final c in (json['contrastWith'] as List<Object?>? ?? const [])) c! as String],
+      contrastBlocks: rawContrastBlocks == null
+          ? const {}
+          : {for (final e in rawContrastBlocks.entries) '${e.key}': (e.value! as num).toInt()},
+      firstSeenBlock: json['firstSeenBlock'] as int? ?? 0,
+    );
+  }
 }
 
 class ActionIdiomEntry {

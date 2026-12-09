@@ -173,9 +173,29 @@ class NativeApplication extends AppAssembly {
       translationEngine = CurrentKeyTranslationEngine(settings, client);
       recapEngine = CurrentKeyRecapEngine(settings, client);
     }
+    final nowFn = clock ?? DateTime.now;
+    void recordTextUsage(TranslationUsage usage, String model) {
+      if (usage.inputTokens == 0 && usage.outputTokens == 0 && usage.cachedInputTokens == 0) return;
+      unawaited(
+        library
+            .recordUsage(
+              modelId: model,
+              audioTokens: 0,
+              inputTokens: usage.inputTokens,
+              outputTokens: usage.outputTokens,
+              cachedInputTokens: usage.cachedInputTokens,
+              at: nowFn(),
+            )
+            .catchError((Object error) {
+              library.recordFileFailure('usage.json', error);
+            }),
+      );
+    }
+
     translator = TranslationCoordinator(
       engine: translationEngine,
       store: FileTranslationStore(library.root),
+      onUsage: recordTextUsage,
       redactSecret: (msg) {
         final key = settings.apiKey ?? '';
         return key.isEmpty ? msg : msg.replaceAll(key, '[REDACTED]');
@@ -184,6 +204,7 @@ class NativeApplication extends AppAssembly {
     recap = RecapCoordinator(
       engine: recapEngine,
       store: FileRecapStore(library.root),
+      onUsage: recordTextUsage,
     );
     String currentTargetLang() {
       final iface = resolveLocale(

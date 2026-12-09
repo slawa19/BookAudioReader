@@ -1,3 +1,4 @@
+import '../translation/engine.dart';
 import '../tts/voices.dart';
 import '../library/library.dart';
 
@@ -14,13 +15,31 @@ List<({DateTime month, double dollars})> spentByMonth(
       month: month,
       dollars: (library.usage[month] ?? {}).entries.fold<double>(
         0,
-        (sum, entry) =>
-            sum +
-            TtsModel.byId(entry.key).dollarsForTokensAt(
-              audioTokens: entry.value.audioTokens,
-              inputTokens: entry.value.inputTokens,
-              date: month,
-            ),
+        (sum, entry) {
+          final ttsModel = TtsModel.values.where((m) => m.id == entry.key).firstOrNull;
+          if (ttsModel != null) {
+            return sum +
+                ttsModel.dollarsForTokensAt(
+                  audioTokens: entry.value.audioTokens,
+                  inputTokens: entry.value.inputTokens,
+                  date: month,
+                );
+          }
+          if (entry.value.audioTokens > 0 && entry.value.outputTokens == 0) {
+            return sum +
+                TtsModel.flash.dollarsForTokensAt(
+                  audioTokens: entry.value.audioTokens,
+                  inputTokens: entry.value.inputTokens,
+                  date: month,
+                );
+          }
+          return sum +
+              TranslationUsage(
+                inputTokens: entry.value.inputTokens,
+                outputTokens: entry.value.outputTokens,
+                cachedInputTokens: entry.value.cachedInputTokens,
+              ).estimatedDollars();
+        },
       ),
     ),
 ];

@@ -166,6 +166,9 @@ abstract interface class TranslationStore {
     String bookId,
     int chapterIndex, {
     required String targetLang,
+    int? parserVersion,
+    int? fromBlock,
+    int? toBlock,
   });
 
   Future<void> deleteBook(String bookId);
@@ -260,8 +263,17 @@ class MemoryTranslationStore implements TranslationStore {
     String bookId,
     int chapterIndex, {
     required String targetLang,
+    int? parserVersion,
+    int? fromBlock,
+    int? toBlock,
   }) async {
     _chapters.remove(_chKey(bookId, targetLang, chapterIndex));
+    if (parserVersion != null && fromBlock != null && toBlock != null) {
+      final entry = _memories[_memKey(bookId, targetLang)];
+      if (entry != null && entry.parserVersion == parserVersion) {
+        entry.memory.purgeBlockRange(fromBlock, toBlock);
+      }
+    }
   }
 
   @override
