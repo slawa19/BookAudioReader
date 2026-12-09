@@ -82,7 +82,7 @@ class ReaderScreenState extends State<ReaderScreen> {
   int _loadSeq = 0;
   int _translationRevision = 0;
   bool _translatingVisible = false;
-  String? _translationError;
+  Object? _translationError;
   String? _inFlightVisibleKey;
   late ReadingPosition _anchor;
   ReadingPosition? _heldAfterClose;
@@ -347,11 +347,11 @@ class ReaderScreenState extends State<ReaderScreen> {
       if (mounted &&
           e.reason != TranslationErrorReason.cancelled &&
           _inFlightVisibleKey == flightKey) {
-        setState(() => _translationError = e.message);
+        setState(() => _translationError = e);
       }
     } catch (e) {
       if (mounted && _inFlightVisibleKey == flightKey) {
-        setState(() => _translationError = e.toString());
+        setState(() => _translationError = e);
       }
     } finally {
       if (_inFlightVisibleKey == flightKey) {
@@ -1468,20 +1468,23 @@ class ReaderScreenState extends State<ReaderScreen> {
   Future<void> _openVoice() => _push<void>(VoiceScreen(services: s, book: book));
 
   Future<void> _openTranslationSheet() async {
-    final lang = _effectiveTargetLang();
     await _afterLayer(
       showTranslationSheet(
         context,
         book: book,
         chapterIndex: _current.chapter,
         library: s.library,
-        effectiveTargetLang: lang,
+        settings: s.settings,
+        resolveTargetLang: s.effectiveTranslationLanguage,
         translator: s.translator,
         onNarrationSourceChanged: () {
           s.narration.restartSession();
           unawaited(_loadCachedTranslationsForCurrent(ensureVisible: true));
         },
-        onOpenSettings: () => _push<void>(SettingsScreen(services: s)),
+        onTargetLanguageChanged: () {
+          s.narration.restartSession();
+          unawaited(_loadCachedTranslationsForCurrent(ensureVisible: true));
+        },
       ),
     );
   }
@@ -1490,15 +1493,36 @@ class ReaderScreenState extends State<ReaderScreen> {
     final recap = s.recap;
     if (recap == null) return;
     final viewMode = s.library.bookViewMode(book.id);
+    final lang = _effectiveTargetLang();
+    final int boundaryBlock;
+    final int boundaryOffset;
+    final bool boundaryInOriginal;
+    if (_mine && _following && narration.sounding != null) {
+      boundaryBlock = narration.sounding!.block;
+      boundaryOffset = narration.sounding!.offset;
+      boundaryInOriginal = s.library.bookNarrationSource(book.id) == NarrationSource.original;
+    } else if (_layout != null && _current.fragments.isNotEmpty) {
+      final last = _current.fragments.last;
+      boundaryBlock = last.block;
+      boundaryOffset = last.end;
+      boundaryInOriginal = viewMode == ViewMode.original || last.secondary || !_translatedBlocks.containsKey(last.block);
+    } else {
+      boundaryBlock = _anchor.block;
+      boundaryOffset = _anchor.offset;
+      boundaryInOriginal = viewMode == ViewMode.original;
+    }
     await _afterLayer(
       showRecapSheet(
         context,
         book: book,
-        currentBlock: _current.lastBlock,
-        targetLang: _effectiveTargetLang(),
+        currentBlock: boundaryBlock,
+        currentOffset: boundaryOffset,
+        boundaryInOriginal: boundaryInOriginal,
+        targetLang: lang,
         preferTranslation: viewMode != ViewMode.original,
         recap: recap,
         translationStore: s.translator?.store,
+        chapterGeneration: s.translator == null ? null : (c) => s.translator!.chapterGenerationOf(book.id, lang, c),
       ),
     );
   }
@@ -1698,7 +1722,10 @@ class ReaderScreenState extends State<ReaderScreen> {
                             const SizedBox(width: 8),
                             Flexible(
                               child: Text(
-                                _translationError ?? l10n.translatingProgress,
+                                (_translationError == null
+                                        ? null
+                                        : translationErrorText(l10n, _translationError!)) ??
+                                    l10n.translatingProgress,
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: theme.textTheme.labelMedium?.copyWith(

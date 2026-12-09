@@ -5,6 +5,7 @@ import '../playback/tariffs.dart';
 import '../tts/voices.dart';
 import 'common.dart';
 import 'l10n/app_localizations.dart';
+import 'reader_sheets.dart';
 import 'services.dart';
 import 'voice_screen.dart';
 
@@ -80,9 +81,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   Future<void> _chooseTranslationLanguage() async {
-    final picked = await showScrollableSheet<String>(
+    final picked = await showTranslationLanguageSheet(
       context,
-      (context) => _TranslationLanguageSheet(current: s.settings.translationLanguage),
+      current: s.settings.translationLanguage,
     );
     if (picked != null) {
       final next = picked.isEmpty ? null : picked;
@@ -407,38 +408,6 @@ class _LanguageSheet extends StatelessWidget {
             padding: const EdgeInsets.symmetric(horizontal: 12),
             child: ListTile(
               key: Key('language-${code.isEmpty ? 'system' : code}'),
-              selected: (current ?? '') == code,
-              leading: Radio<String>(value: code),
-              title: Text(name, style: (current ?? '') == code ? TextStyle(color: scheme.onSurface) : null),
-              onTap: () => Navigator.pop(context, code),
-            ),
-          ),
-        const SizedBox(height: 16),
-      ]),
-    );
-  }
-}
-
-/// Global target translation language (Spec 004, FR-5): "Same as interface" plus supported target languages.
-class _TranslationLanguageSheet extends StatelessWidget {
-  const _TranslationLanguageSheet({required this.current});
-
-  final String? current;
-
-  @override
-  Widget build(BuildContext context) {
-    final l10n = context.l10n;
-    final scheme = Theme.of(context).colorScheme;
-    return RadioGroup<String>(
-      groupValue: current ?? '',
-      onChanged: (v) => Navigator.pop(context, v),
-      child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        sheetTitle(context, l10n.translationLanguage),
-        for (final (code, name) in [('', l10n.sameAsInterface), ...translationLanguages(l10n)])
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12),
-            child: ListTile(
-              key: Key('translation-language-${code.isEmpty ? 'interface' : code}'),
               selected: (current ?? '') == code,
               leading: Radio<String>(value: code),
               title: Text(name, style: (current ?? '') == code ? TextStyle(color: scheme.onSurface) : null),

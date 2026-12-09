@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../book/bidi.dart';
@@ -8,9 +10,12 @@ import '../playback/narration.dart';
 import '../reader/page_style.dart';
 import '../reader/pagination.dart';
 import '../translation/coordinator.dart';
+import '../translation/engine.dart';
 import '../translation/recap.dart';
 import '../translation/store.dart';
+import '../translation/windows.dart';
 import 'common.dart';
+import 'l10n/app_localizations.dart';
 
 /// The theme preview in the "Text appearance" sheet: background and text color. The palettes live in `app`, so they are
 /// passed here.
@@ -393,6 +398,7 @@ class _NoteSheetBody extends StatefulWidget {
 
 class _NoteSheetBodyState extends State<_NoteSheetBody> {
   TranslatedNote? _translated;
+  Object? _error;
   bool _loading = false;
 
   @override
@@ -406,11 +412,18 @@ class _NoteSheetBodyState extends State<_NoteSheetBody> {
         if (mounted) {
           setState(() {
             _translated = res;
+            _error = null;
             _loading = false;
           });
         }
-      }, onError: (_) {
-        if (mounted) setState(() => _loading = false);
+      }, onError: (Object e) {
+        if (mounted) {
+          setState(() {
+            _loading = false;
+            if (e is TranslationError && e.reason == TranslationErrorReason.cancelled) return;
+            _error = e;
+          });
+        }
       });
     }
   }
@@ -422,6 +435,7 @@ class _NoteSheetBodyState extends State<_NoteSheetBody> {
     final texts = _translated != null
         ? [for (final b in _translated!.blocks) b.displayText]
         : [for (final b in widget.note.blocks) b.text];
+    final errorText = _error == null ? null : translationErrorText(context.l10n, _error!);
     return Padding(
       key: const Key('note-sheet'),
       padding: const EdgeInsets.fromLTRB(24, 0, 24, 28),
@@ -436,6 +450,14 @@ class _NoteSheetBodyState extends State<_NoteSheetBody> {
           if (_loading)
             const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)),
         ]),
+        if (errorText != null) ...[
+          const SizedBox(height: 6),
+          Text(
+            errorText,
+            key: const Key('note-translation-error'),
+            style: theme.textTheme.bodySmall?.copyWith(color: scheme.error),
+          ),
+        ],
         const SizedBox(height: 10),
         for (final text in texts)
           Padding(
@@ -452,26 +474,66 @@ class _NoteSheetBodyState extends State<_NoteSheetBody> {
   }
 }
 
-/// Reading & Translation sheet ("文A", Spec 004 FR-5): screen mode, decoupled narration source, chapter translation.
+/// Global target translation language picker (Spec 004 FR-5, Spec 006 D7): shared by Settings and in-place `文A` sheet.
+Future<String?> showTranslationLanguageSheet(
+  BuildContext context, {
+  required String? current,
+  bool showGlobalHint = false,
+}) {
+  return showScrollableSheet<String>(context, (context) {
+    final l10n = context.l10n;
+    final scheme = Theme.of(context).colorScheme;
+    return RadioGroup<String>(
+      groupValue: current ?? '',
+      onChanged: (v) => Navigator.pop(context, v),
+      child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        sheetTitle(
+          context,
+          l10n.translationLanguage,
+          subtitle: showGlobalHint ? l10n.translationLanguageGlobalHint : null,
+        ),
+        for (final (code, name) in [('', l10n.sameAsInterface), ...translationLanguages(l10n)])
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            child: ListTile(
+              key: Key('translation-language-${code.isEmpty ? 'interface' : code}'),
+              selected: (current ?? '') == code,
+              leading: Radio<String>(value: code),
+              title: Text(name, style: (current ?? '') == code ? TextStyle(color: scheme.onSurface) : null),
+              onTap: () => Navigator.pop(context, code),
+            ),
+          ),
+        const SizedBox(height: 16),
+      ]),
+    );
+  });
+}
+
+enum _ChapterReadiness { loading, untranslated, partial, complete }
+
+/// Reading & Translation sheet ("文A", Spec 004 FR-5, Spec 006 R17): single-row mode switch,
+/// decoupled narration source, contextual chapter actions, and in-place global target language picker.
 Future<void> showTranslationSheet(
   BuildContext context, {
   required Book book,
   required int chapterIndex,
   required Library library,
-  required String effectiveTargetLang,
+  required AppSettings settings,
+  required String Function(String interfaceCode) resolveTargetLang,
   required TranslationCoordinator? translator,
   required VoidCallback onNarrationSourceChanged,
-  required VoidCallback onOpenSettings,
+  required VoidCallback onTargetLanguageChanged,
 }) {
   return showScrollableSheet<void>(context, (context) {
     return _TranslationSheetBody(
       book: book,
       chapterIndex: chapterIndex,
       library: library,
-      effectiveTargetLang: effectiveTargetLang,
+      settings: settings,
+      resolveTargetLang: resolveTargetLang,
       translator: translator,
       onNarrationSourceChanged: onNarrationSourceChanged,
-      onOpenSettings: onOpenSettings,
+      onTargetLanguageChanged: onTargetLanguageChanged,
     );
   });
 }
@@ -481,19 +543,21 @@ class _TranslationSheetBody extends StatefulWidget {
     required this.book,
     required this.chapterIndex,
     required this.library,
-    required this.effectiveTargetLang,
+    required this.settings,
+    required this.resolveTargetLang,
     required this.translator,
     required this.onNarrationSourceChanged,
-    required this.onOpenSettings,
+    required this.onTargetLanguageChanged,
   });
 
   final Book book;
   final int chapterIndex;
   final Library library;
-  final String effectiveTargetLang;
+  final AppSettings settings;
+  final String Function(String interfaceCode) resolveTargetLang;
   final TranslationCoordinator? translator;
   final VoidCallback onNarrationSourceChanged;
-  final VoidCallback onOpenSettings;
+  final VoidCallback onTargetLanguageChanged;
 
   @override
   State<_TranslationSheetBody> createState() => _TranslationSheetBodyState();
@@ -503,11 +567,86 @@ class _TranslationSheetBodyState extends State<_TranslationSheetBody> {
   bool _running = false;
   int _done = 0;
   int _total = 0;
-  String? _error;
+  Object? _error;
+  String? _localeCode;
+  String _inspectedLang = '';
+  int _readinessSeq = 0;
+  int _actionSeq = 0;
+  _ChapterReadiness _readiness = _ChapterReadiness.loading;
+  StreamSubscription<ChapterUpdateEvent>? _chapterSub;
+
+  @override
+  void initState() {
+    super.initState();
+    _chapterSub = widget.translator?.onChapterUpdated.listen((e) {
+      if (!mounted) return;
+      if (e.bookId == widget.book.id && e.chapterIndex == widget.chapterIndex && e.targetLang == _activeTargetLang()) {
+        unawaited(_inspectReadiness(_activeTargetLang()));
+      }
+    });
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _localeCode = Localizations.maybeLocaleOf(context)?.languageCode;
+    final lang = _activeTargetLang();
+    if (_inspectedLang != lang) {
+      unawaited(_inspectReadiness(lang));
+    }
+  }
+
+  @override
+  void dispose() {
+    unawaited(_chapterSub?.cancel() ?? Future<void>.value());
+    super.dispose();
+  }
+
+  String _activeTargetLang() => widget.resolveTargetLang(_localeCode ?? widget.settings.language ?? 'en');
+
+  Future<void> _inspectReadiness(String targetLang) async {
+    _inspectedLang = targetLang;
+    final seq = ++_readinessSeq;
+    final tr = widget.translator;
+    if (tr == null) {
+      if (mounted) setState(() => _readiness = _ChapterReadiness.untranslated);
+      return;
+    }
+    final ch = widget.book.chapters[widget.chapterIndex];
+    final translatableIndices = [
+      for (var i = ch.firstBlock; i < ch.endBlock; i++)
+        if (isTranslatableBlock(widget.book.blocks[i])) i,
+    ];
+    final cached = await tr.store.loadChapter(
+      widget.book.id,
+      widget.chapterIndex,
+      targetLang: targetLang,
+      parserVersion: widget.book.parserVersion,
+    );
+    if (!mounted || seq != _readinessSeq || targetLang != _activeTargetLang()) return;
+    if (translatableIndices.isEmpty) {
+      setState(() => _readiness = _ChapterReadiness.complete);
+      return;
+    }
+    var readyCount = 0;
+    if (cached != null) {
+      for (final idx in translatableIndices) {
+        if (cached.blocks.containsKey(idx)) readyCount++;
+      }
+    }
+    final next = readyCount == 0
+        ? _ChapterReadiness.untranslated
+        : readyCount >= translatableIndices.length
+            ? _ChapterReadiness.complete
+            : _ChapterReadiness.partial;
+    setState(() => _readiness = next);
+  }
 
   Future<void> _runChapterAction({required bool retranslate}) async {
     final tr = widget.translator;
     if (tr == null || _running) return;
+    final lang = _activeTargetLang();
+    final seq = ++_actionSeq;
     setState(() {
       _running = true;
       _error = null;
@@ -516,7 +655,7 @@ class _TranslationSheetBodyState extends State<_TranslationSheetBody> {
     });
     try {
       void progress(int d, int t) {
-        if (mounted) {
+        if (mounted && seq == _actionSeq) {
           setState(() {
             _done = d;
             _total = t;
@@ -528,26 +667,99 @@ class _TranslationSheetBodyState extends State<_TranslationSheetBody> {
         await tr.retranslateChapter(
           widget.book,
           widget.chapterIndex,
-          targetLang: widget.effectiveTargetLang,
+          targetLang: lang,
           onProgress: progress,
         );
       } else {
         await tr.translateChapterAhead(
           widget.book,
           widget.chapterIndex,
-          targetLang: widget.effectiveTargetLang,
+          targetLang: lang,
           onProgress: progress,
         );
       }
-      if (mounted) setState(() => _running = false);
-    } catch (e) {
-      if (mounted) {
+      if (mounted && seq == _actionSeq) setState(() => _running = false);
+    } on TranslationError catch (e) {
+      if (mounted && seq == _actionSeq) {
         setState(() {
           _running = false;
-          _error = e.toString();
+          if (e.reason != TranslationErrorReason.cancelled) _error = e;
         });
       }
+    } catch (e) {
+      if (mounted && seq == _actionSeq) {
+        setState(() {
+          _running = false;
+          _error = e;
+        });
+      }
+    } finally {
+      if (mounted) unawaited(_inspectReadiness(_activeTargetLang()));
     }
+  }
+
+  Future<void> _pickLanguage() async {
+    final picked = await showTranslationLanguageSheet(
+      context,
+      current: widget.settings.translationLanguage,
+      showGlobalHint: true,
+    );
+    if (!mounted || picked == null) return;
+    final next = picked.isEmpty ? null : picked;
+    if (next == widget.settings.translationLanguage) return;
+    widget.settings.translationLanguage = next;
+    widget.translator?.cancelAll();
+    widget.onTargetLanguageChanged();
+    _actionSeq++;
+    setState(() {
+      _error = null;
+      _running = false;
+      _done = 0;
+      _total = 0;
+      _readiness = _ChapterReadiness.loading;
+    });
+    unawaited(_inspectReadiness(_activeTargetLang()));
+  }
+
+  Widget _actionControls(AppLocalizations l10n) {
+    final disabled = _running || widget.translator == null;
+    if (_readiness == _ChapterReadiness.loading) {
+      return FilledButton.tonal(
+        key: const Key('translate-chapter-ahead'),
+        onPressed: null,
+        child: Text(l10n.translateChapterAhead, textAlign: TextAlign.center),
+      );
+    }
+    if (_readiness == _ChapterReadiness.complete) {
+      return OutlinedButton(
+        key: const Key('retranslate-chapter'),
+        onPressed: disabled ? null : () => _runChapterAction(retranslate: true),
+        child: Text(l10n.retranslateChapter, textAlign: TextAlign.center),
+      );
+    }
+    if (_readiness == _ChapterReadiness.partial || _error != null) {
+      final primaryLabel = _readiness == _ChapterReadiness.partial
+          ? l10n.continueChapterTranslation
+          : l10n.translateChapterAhead;
+      return ButtonPair(
+        labels: [primaryLabel, l10n.retranslateChapter],
+        first: FilledButton.tonal(
+          key: const Key('translate-chapter-ahead'),
+          onPressed: disabled ? null : () => _runChapterAction(retranslate: false),
+          child: Text(primaryLabel, textAlign: TextAlign.center),
+        ),
+        second: OutlinedButton(
+          key: const Key('retranslate-chapter'),
+          onPressed: disabled ? null : () => _runChapterAction(retranslate: true),
+          child: Text(l10n.retranslateChapter, textAlign: TextAlign.center),
+        ),
+      );
+    }
+    return FilledButton.tonal(
+      key: const Key('translate-chapter-ahead'),
+      onPressed: disabled ? null : () => _runChapterAction(retranslate: false),
+      child: Text(l10n.translateChapterAhead, textAlign: TextAlign.center),
+    );
   }
 
   @override
@@ -555,12 +767,13 @@ class _TranslationSheetBodyState extends State<_TranslationSheetBody> {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final l10n = context.l10n;
-    final langLabel = translationLanguageLabel(l10n, widget.effectiveTargetLang);
     return ListenableBuilder(
-      listenable: widget.library,
+      listenable: Listenable.merge([widget.library, widget.settings]),
       builder: (context, _) {
         final mode = widget.library.bookViewMode(widget.book.id);
         final source = widget.library.bookNarrationSource(widget.book.id);
+        final langLabel = translationLanguageLabel(l10n, _activeTargetLang());
+        final errorText = _error == null ? null : translationErrorText(l10n, _error!);
         return Padding(
           key: const Key('translation-sheet'),
           padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
@@ -570,25 +783,35 @@ class _TranslationSheetBodyState extends State<_TranslationSheetBody> {
             children: [
               sheetTitle(context, l10n.readingMode),
               const SizedBox(height: 8),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
+              SegmentedButton<ViewMode>(
+                key: const Key('view-mode-segmented'),
+                showSelectedIcon: false,
+                style: SegmentedButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(horizontal: 6),
+                  visualDensity: VisualDensity.standard,
+                ),
+                segments: [
                   for (final entry in [
                     (ViewMode.original, l10n.viewOriginal, 'view-mode-original'),
                     (ViewMode.translation, l10n.viewTranslation, 'view-mode-translation'),
                     (ViewMode.bilingual, l10n.viewBilingual, 'view-mode-bilingual'),
                   ])
-                    ChoiceChip(
-                      key: Key(entry.$3),
-                      label: Text(entry.$2),
-                      selected: mode == entry.$1,
-                      onSelected: (_) {
-                        widget.library.setBookViewMode(widget.book.id, entry.$1);
-                        widget.onNarrationSourceChanged();
-                      },
+                    ButtonSegment<ViewMode>(
+                      value: entry.$1,
+                      label: FittedBox(
+                        key: Key(entry.$3),
+                        fit: BoxFit.scaleDown,
+                        child: Text(entry.$2, maxLines: 1, softWrap: false),
+                      ),
                     ),
                 ],
+                selected: {mode},
+                onSelectionChanged: (sel) {
+                  final next = sel.first;
+                  if (next == mode) return;
+                  widget.library.setBookViewMode(widget.book.id, next);
+                  widget.onNarrationSourceChanged();
+                },
               ),
               const SizedBox(height: 16),
               Text(l10n.narrationSource, style: theme.textTheme.titleSmall?.copyWith(color: scheme.onSurfaceVariant)),
@@ -600,6 +823,7 @@ class _TranslationSheetBodyState extends State<_TranslationSheetBody> {
                   label: l10n.viewTranslation,
                   selected: source == NarrationSource.translation,
                   onTap: () {
+                    if (source == NarrationSource.translation) return;
                     widget.library.setBookNarrationSource(widget.book.id, NarrationSource.translation);
                     widget.onNarrationSourceChanged();
                   },
@@ -609,6 +833,7 @@ class _TranslationSheetBodyState extends State<_TranslationSheetBody> {
                   label: l10n.viewOriginal,
                   selected: source == NarrationSource.original,
                   onTap: () {
+                    if (source == NarrationSource.original) return;
                     widget.library.setBookNarrationSource(widget.book.id, NarrationSource.original);
                     widget.onNarrationSourceChanged();
                   },
@@ -621,34 +846,27 @@ class _TranslationSheetBodyState extends State<_TranslationSheetBody> {
                 Text(l10n.translatingProgress, style: theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant)),
                 const SizedBox(height: 8),
               ],
-              if (_error != null) ...[
-                Text(_error!, style: theme.textTheme.bodySmall?.copyWith(color: scheme.error)),
+              if (errorText != null) ...[
+                Text(
+                  errorText,
+                  key: const Key('translation-sheet-error'),
+                  style: theme.textTheme.bodySmall?.copyWith(color: scheme.error),
+                ),
                 const SizedBox(height: 8),
               ],
-              ButtonPair(
-                labels: [l10n.translateChapterAhead, l10n.retranslateChapter],
-                first: FilledButton.tonal(
-                  key: const Key('translate-chapter-ahead'),
-                  onPressed: _running || widget.translator == null ? null : () => _runChapterAction(retranslate: false),
-                  child: Text(l10n.translateChapterAhead, textAlign: TextAlign.center),
-                ),
-                second: OutlinedButton(
-                  key: const Key('retranslate-chapter'),
-                  onPressed: _running || widget.translator == null ? null : () => _runChapterAction(retranslate: true),
-                  child: Text(l10n.retranslateChapter, textAlign: TextAlign.center),
-                ),
-              ),
+              _actionControls(l10n),
               const SizedBox(height: 12),
               ListTile(
-                key: const Key('translation-open-settings'),
+                key: const Key('translation-target-language'),
                 contentPadding: EdgeInsets.zero,
                 leading: const Icon(Icons.g_translate_rounded),
                 title: Text(l10n.translationSettingsHint(langLabel)),
-                trailing: Text(l10n.changeInSettings, style: theme.textTheme.labelLarge?.copyWith(color: scheme.primary)),
-                onTap: () {
-                  Navigator.pop(context);
-                  widget.onOpenSettings();
-                },
+                subtitle: Text(
+                  l10n.translationLanguageGlobalHint,
+                  style: theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
+                ),
+                trailing: Text(l10n.change, style: theme.textTheme.labelLarge?.copyWith(color: scheme.primary)),
+                onTap: _pickLanguage,
               ),
             ],
           ),
@@ -658,24 +876,30 @@ class _TranslationSheetBodyState extends State<_TranslationSheetBody> {
   }
 }
 
-/// Spoiler-free AI Recap modal sheet ("What happened so far?", Spec 004 FR-6).
+/// Spoiler-free AI Recap modal sheet ("What happened so far?", Spec 004 FR-6, Spec 006 R19).
 Future<void> showRecapSheet(
   BuildContext context, {
   required Book book,
   required int currentBlock,
+  int? currentOffset,
+  bool boundaryInOriginal = true,
   required String targetLang,
   required bool preferTranslation,
   required RecapCoordinator recap,
   TranslationStore? translationStore,
+  int Function(int chapterIndex)? chapterGeneration,
 }) {
   return showScrollableSheet<void>(context, (context) {
     return _RecapSheetBody(
       book: book,
       currentBlock: currentBlock,
+      currentOffset: currentOffset,
+      boundaryInOriginal: boundaryInOriginal,
       targetLang: targetLang,
       preferTranslation: preferTranslation,
       recap: recap,
       translationStore: translationStore,
+      chapterGeneration: chapterGeneration,
     );
   });
 }
@@ -684,18 +908,24 @@ class _RecapSheetBody extends StatefulWidget {
   const _RecapSheetBody({
     required this.book,
     required this.currentBlock,
+    this.currentOffset,
+    this.boundaryInOriginal = true,
     required this.targetLang,
     required this.preferTranslation,
     required this.recap,
     this.translationStore,
+    this.chapterGeneration,
   });
 
   final Book book;
   final int currentBlock;
+  final int? currentOffset;
+  final bool boundaryInOriginal;
   final String targetLang;
   final bool preferTranslation;
   final RecapCoordinator recap;
   final TranslationStore? translationStore;
+  final int Function(int chapterIndex)? chapterGeneration;
 
   @override
   State<_RecapSheetBody> createState() => _RecapSheetBodyState();
@@ -703,7 +933,7 @@ class _RecapSheetBody extends StatefulWidget {
 
 class _RecapSheetBodyState extends State<_RecapSheetBody> {
   RecapResult? _result;
-  String? _error;
+  Object? _error;
   bool _loading = true;
   int _done = 0;
   int _total = 0;
@@ -725,9 +955,12 @@ class _RecapSheetBodyState extends State<_RecapSheetBody> {
       final res = await widget.recap.recapUpTo(
         widget.book,
         currentBlock: widget.currentBlock,
+        currentOffset: widget.currentOffset,
+        boundaryInOriginal: widget.boundaryInOriginal,
         targetLang: widget.targetLang,
         preferTranslation: widget.preferTranslation,
         translationStore: widget.translationStore,
+        chapterGeneration: widget.chapterGeneration,
         onProgress: (d, t) {
           if (mounted) {
             setState(() {
@@ -746,7 +979,7 @@ class _RecapSheetBodyState extends State<_RecapSheetBody> {
     } catch (e) {
       if (mounted) {
         setState(() {
-          _error = e.toString();
+          _error = e;
           _loading = false;
         });
       }
@@ -758,6 +991,7 @@ class _RecapSheetBodyState extends State<_RecapSheetBody> {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final l10n = context.l10n;
+    final errorText = _error == null ? null : translationErrorText(l10n, _error!);
     return Padding(
       key: const Key('recap-sheet'),
       padding: const EdgeInsets.fromLTRB(24, 0, 24, 28),
@@ -774,8 +1008,8 @@ class _RecapSheetBodyState extends State<_RecapSheetBody> {
               _total > 0 ? l10n.recapProgress(_done, _total) : l10n.recapLoading,
               style: theme.textTheme.bodyMedium?.copyWith(color: scheme.onSurfaceVariant),
             ),
-          ] else if (_error != null) ...[
-            Text(_error!, style: theme.textTheme.bodyMedium?.copyWith(color: scheme.error)),
+          ] else if (errorText != null) ...[
+            Text(errorText, style: theme.textTheme.bodyMedium?.copyWith(color: scheme.error)),
             const SizedBox(height: 12),
             FilledButton.tonalIcon(
               key: const Key('recap-retry-btn'),
@@ -786,6 +1020,23 @@ class _RecapSheetBodyState extends State<_RecapSheetBody> {
           ] else if (_result == null || _result!.isEmpty) ...[
             Text(l10n.recapEmpty, style: theme.textTheme.bodyMedium?.copyWith(color: scheme.onSurfaceVariant)),
           ] else ...[
+            if (_result!.truncatedOldChapters) ...[
+              Row(
+                key: const Key('recap-truncated-notice'),
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Icon(Icons.info_outline_rounded, size: 18, color: scheme.onSurfaceVariant),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      l10n.recapTruncatedNotice,
+                      style: theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+            ],
             if (_result!.knownCharacters.isNotEmpty) ...[
               Text(l10n.recapCharacters, style: theme.textTheme.titleSmall?.copyWith(color: scheme.primary)),
               const SizedBox(height: 8),

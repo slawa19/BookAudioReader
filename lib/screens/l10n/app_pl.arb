@@ -218,5 +218,16 @@
   "quoteShareConfirmImage": "Udostępnij PNG",
   "quoteCharCount": "{count} / 1000 znaków",
   "quoteAudioCached": "Dźwięk z książki (bez dopłaty)",
-  "quoteAudioCustom": "Własny fragment — osobny klip"
+  "quoteAudioCustom": "Własny fragment — osobny klip",
+  "continueChapterTranslation": "Kontynuuj rozdział",
+  "translationLanguageGlobalHint": "Dotyczy wszystkich książek",
+  "translationErrorTitle": "Tłumaczenie nie powiodło się",
+  "translationErrorKey": "Sprawdź klucz Gemini w ustawieniach.",
+  "translationErrorPayment": "Brak środków na koncie Gemini. Doładuj konto i spróbuj ponownie.",
+  "translationErrorNetwork": "Błąd połączenia. Sprawdź sieć i spróbuj ponownie.",
+  "translationErrorValidation": "Nie udało się zweryfikować tłumaczenia tego fragmentu. Spróbuj ponownie.",
+  "translationErrorRequest": "Usługa tłumaczenia odrzuciła zapytanie. Spróbuj później.",
+  "translationErrorBlocked": "Google zablokował tłumaczenie: „{message}”",
+  "translationErrorGeneric": "Nie udało się przetłumaczyć. Spróbuj ponownie.",
+  "recapTruncatedNotice": "Pokazano ostatnie rozdziały, aby szybciej utworzyć streszczenie."
 }

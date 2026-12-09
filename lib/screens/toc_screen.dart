@@ -199,8 +199,16 @@ class _DownloadBlock extends StatelessWidget {
             Expanded(
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Text(l10n.downloadFailed, style: theme.textTheme.titleSmall),
-                Text(l10n.google(task.googleMessage ?? ''),
-                    style: theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant)),
+                Text(
+                  task.translationErrorReason != null
+                      ? translationErrorTextForReason(
+                          l10n,
+                          task.translationErrorReason!,
+                          rawMessage: task.googleMessage ?? '',
+                        )
+                      : l10n.google(task.googleMessage ?? ''),
+                  style: theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
+                ),
               ]),
             ),
           ]),

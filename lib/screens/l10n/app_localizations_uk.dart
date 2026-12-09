@@ -840,4 +840,45 @@ class AppLocalizationsUk extends AppLocalizations {
 
   @override
   String get quoteAudioCustom => 'Обрано межу — звук створюється окремо';
+
+  @override
+  String get continueChapterTranslation => 'Продовжити переклад';
+
+  @override
+  String get translationLanguageGlobalHint => 'Застосовується до всіх книг';
+
+  @override
+  String get translationErrorTitle => 'Не вдалося перекласти';
+
+  @override
+  String get translationErrorKey => 'Перевірте ключ Gemini у налаштуваннях.';
+
+  @override
+  String get translationErrorPayment =>
+      'На рахунку Gemini закінчилися кошти. Поповніть баланс і повторіть.';
+
+  @override
+  String get translationErrorNetwork =>
+      'Помилка з’єднання. Перевірте мережу та спробуйте ще раз.';
+
+  @override
+  String get translationErrorValidation =>
+      'Не вдалося перевірити переклад цього фрагмента. Спробуйте ще раз.';
+
+  @override
+  String get translationErrorRequest =>
+      'Сервіс перекладу відхилив запит. Спробуйте пізніше.';
+
+  @override
+  String translationErrorBlocked(String message) {
+    return 'Google заблокував переклад: «$message»';
+  }
+
+  @override
+  String get translationErrorGeneric =>
+      'Не вдалося виконати переклад. Спробуйте ще раз.';
+
+  @override
+  String get recapTruncatedNotice =>
+      'Показано останні розділи, щоб переказ зібрався швидше.';
 }

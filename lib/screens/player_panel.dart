@@ -363,7 +363,12 @@ class _ErrorContent extends StatelessWidget {
       NarrationErrorKind.modelNotFound =>
         (l10n.error404Title(modelLabel), '${l10n.google(error.googleMessage)} ${l10n.error404Body}'),
       NarrationErrorKind.badKey => (l10n.errorKeyTitle, '${l10n.google(error.googleMessage)} ${l10n.errorKeyBody}'),
-      NarrationErrorKind.other => (l10n.errorOtherTitle, l10n.quoted(error.googleMessage)),
+      NarrationErrorKind.other => error.translationReason != null
+          ? (
+              l10n.translationErrorTitle,
+              translationErrorTextForReason(l10n, error.translationReason!, rawMessage: error.googleMessage),
+            )
+          : (l10n.errorOtherTitle, l10n.quoted(error.googleMessage)),
     };
     final listen = OutlinedButton.icon(
       key: const Key('error-listen'),

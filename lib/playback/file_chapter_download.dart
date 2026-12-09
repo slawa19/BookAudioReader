@@ -341,16 +341,19 @@ class FileChapterDownloads extends ChapterDownloads {
         stop();
         return;
       }
-      _failed(TtsError(e.message, reason: switch (e.reason) {
-        TranslationErrorReason.paymentRequired => TtsErrorReason.paymentRequired,
-        TranslationErrorReason.modelNotFound => TtsErrorReason.modelNotFound,
-        TranslationErrorReason.invalidKey => TtsErrorReason.invalidKey,
-        _ => TtsErrorReason.other,
-      }, model: t.profile.model));
+      _failed(
+        TtsError(e.message, reason: switch (e.reason) {
+          TranslationErrorReason.paymentRequired => TtsErrorReason.paymentRequired,
+          TranslationErrorReason.modelNotFound => TtsErrorReason.modelNotFound,
+          TranslationErrorReason.invalidKey => TtsErrorReason.invalidKey,
+          _ => TtsErrorReason.other,
+        }, model: t.profile.model),
+        translationReason: e.reason,
+      );
     } catch (e) {
       if (_disposed || gen != _taskGeneration || _task == null) return;
       _translating = false;
-      _failed(TtsError(e.toString(), model: t.profile.model));
+      _failed(TtsError(e.toString(), model: t.profile.model), translationReason: TranslationErrorReason.other);
     }
   }
 
@@ -447,11 +450,12 @@ class FileChapterDownloads extends ChapterDownloads {
     notifyListeners();
   }
 
-  void _failed(TtsError error) {
+  void _failed(TtsError error, {TranslationErrorReason? translationReason}) {
     final t = _task;
     if (t == null) return;
     t.status = DownloadStatus.failed;
     t.error = error;
+    t.translationErrorReason = translationReason;
     t.googleMessage = error.message;
     _detach();
     notifyListeners();

@@ -102,6 +102,7 @@ class FileNarrationController extends NarrationController {
       _again = false,
       _disposed = false;
   TtsError? _failure;
+  TranslationErrorReason? _failureTranslationReason;
   @override
   NarrationState get state => _state;
   @override
@@ -204,6 +205,7 @@ class FileNarrationController extends NarrationController {
     _translationInFlight = null;
     _translationExhausted = false;
     _failure = null;
+    _failureTranslationReason = null;
     _error = null;
     _reason = null;
     _intent = intent;
@@ -448,6 +450,7 @@ class FileNarrationController extends NarrationController {
   }
 
   void _fatalTranslation(TranslationError e) {
+    _failureTranslationReason = e.reason;
     _failure = TtsError(
       e.message,
       reason: switch (e.reason) {
@@ -896,6 +899,7 @@ class FileNarrationController extends NarrationController {
   }
 
   void _fatal(TtsError error) {
+    _failureTranslationReason = null;
     _failure = error;
     if (_state == NarrationState.paused) {
       _stopError();
@@ -925,6 +929,7 @@ class FileNarrationController extends NarrationController {
       },
       e.message,
       modelId: e.model,
+      translationReason: _failureTranslationReason,
     );
     _stop(StopReason.error);
   }
@@ -1022,6 +1027,8 @@ class FileNarrationController extends NarrationController {
     _state = NarrationState.idle;
     _reason = null;
     _error = null;
+    _failure = null;
+    _failureTranslationReason = null;
     _book = null;
     _start = _position = null;
     if (book != null && position != null) {

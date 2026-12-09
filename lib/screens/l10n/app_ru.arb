@@ -604,5 +604,23 @@
     }
   },
   "quoteAudioCached": "Готовый звук из книги (0 списаний)",
-  "quoteAudioCustom": "Выбрана своя граница — звук создаётся отдельно"
+  "quoteAudioCustom": "Выбрана своя граница — звук создаётся отдельно",
+  "continueChapterTranslation": "Продолжить перевод",
+  "translationLanguageGlobalHint": "Применяется ко всем книгам",
+  "translationErrorTitle": "Не удалось перевести",
+  "translationErrorKey": "Проверьте ключ Gemini в настройках.",
+  "translationErrorPayment": "На счёте Gemini закончились средства. Пополните баланс и повторите.",
+  "translationErrorNetwork": "Ошибка соединения. Проверьте сеть и повторите попытку.",
+  "translationErrorValidation": "Не удалось проверить перевод этого фрагмента. Попробуйте ещё раз.",
+  "translationErrorRequest": "Сервис перевода отклонил запрос. Попробуйте позже.",
+  "translationErrorBlocked": "Google заблокировал перевод: «{message}»",
+  "@translationErrorBlocked": {
+    "placeholders": {
+      "message": {
+        "type": "String"
+      }
+    }
+  },
+  "translationErrorGeneric": "Не удалось выполнить перевод. Попробуйте ещё раз.",
+  "recapTruncatedNotice": "Показаны последние главы, чтобы пересказ собрался быстрее."
 }

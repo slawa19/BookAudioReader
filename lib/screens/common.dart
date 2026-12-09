@@ -9,6 +9,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../library/library.dart';
 import '../reader/page_style.dart';
+import '../translation/engine.dart';
 import '../tts/voices.dart';
 import 'l10n/app_localizations.dart';
 
@@ -177,6 +178,42 @@ List<(String code, String name)> translationLanguages(AppLocalizations l10n) => 
 String translationLanguageLabel(AppLocalizations l10n, String? code) {
   if (code == null || code.isEmpty) return l10n.sameAsInterface;
   return translationLanguages(l10n).firstWhere((e) => e.$1 == code, orElse: () => (code, code)).$2;
+}
+
+/// Maps typed [TranslationErrorReason] variants into user-facing localized copy (Spec 006 R17 / D6).
+String translationErrorTextForReason(
+  AppLocalizations l10n,
+  TranslationErrorReason reason, {
+  String rawMessage = '',
+}) =>
+    switch (reason) {
+      TranslationErrorReason.invalidKey => l10n.translationErrorKey,
+      TranslationErrorReason.paymentRequired => l10n.translationErrorPayment,
+      TranslationErrorReason.network ||
+      TranslationErrorReason.timeout ||
+      TranslationErrorReason.temporaryHttp =>
+        l10n.translationErrorNetwork,
+      TranslationErrorReason.safety || TranslationErrorReason.recitation =>
+        rawMessage.trim().isEmpty
+            ? l10n.translationErrorGeneric
+            : l10n.translationErrorBlocked(rawMessage.trim()),
+      TranslationErrorReason.validationExhausted ||
+      TranslationErrorReason.invalidResponse =>
+        l10n.translationErrorValidation,
+      TranslationErrorReason.invalidRequest ||
+      TranslationErrorReason.modelNotFound =>
+        l10n.translationErrorRequest,
+      TranslationErrorReason.cancelled => '',
+      TranslationErrorReason.other => l10n.translationErrorGeneric,
+    };
+
+/// Converts an exception thrown by translation into localized user-facing copy, returning `null` for cancellations.
+String? translationErrorText(AppLocalizations l10n, Object error) {
+  if (error is TranslationError) {
+    if (error.reason == TranslationErrorReason.cancelled) return null;
+    return translationErrorTextForReason(l10n, error.reason, rawMessage: error.message);
+  }
+  return l10n.translationErrorGeneric;
 }
 
 class BookCover extends StatelessWidget {

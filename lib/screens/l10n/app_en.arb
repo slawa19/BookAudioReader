@@ -218,5 +218,16 @@
   "quoteShareConfirmImage": "Share PNG",
   "quoteCharCount": "{count} / 1000 chars",
   "quoteAudioCached": "Reusing book audio (0 extra cost)",
-  "quoteAudioCustom": "Custom excerpt — clip synthesized separately"
+  "quoteAudioCustom": "Custom excerpt — clip synthesized separately",
+  "continueChapterTranslation": "Continue chapter",
+  "translationLanguageGlobalHint": "Applies to all books",
+  "translationErrorTitle": "Translation failed",
+  "translationErrorKey": "Check your Gemini key in Settings.",
+  "translationErrorPayment": "Your Gemini balance is empty. Top up and try again.",
+  "translationErrorNetwork": "Connection error. Check the network and try again.",
+  "translationErrorValidation": "Couldn’t verify the translation of this passage. Try again.",
+  "translationErrorRequest": "The translation service rejected this request. Try again later.",
+  "translationErrorBlocked": "Google blocked translation: “{message}”",
+  "translationErrorGeneric": "Translation failed. Please try again.",
+  "recapTruncatedNotice": "Showing the most recent chapters to keep the recap quick."
 }

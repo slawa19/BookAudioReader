@@ -218,5 +218,16 @@
   "quoteShareConfirmImage": "Поділитися PNG",
   "quoteCharCount": "{count} / 1000 симв.",
   "quoteAudioCached": "Готовий звук з книги (0 витрат)",
-  "quoteAudioCustom": "Обрано межу — звук створюється окремо"
+  "quoteAudioCustom": "Обрано межу — звук створюється окремо",
+  "continueChapterTranslation": "Продовжити переклад",
+  "translationLanguageGlobalHint": "Застосовується до всіх книг",
+  "translationErrorTitle": "Не вдалося перекласти",
+  "translationErrorKey": "Перевірте ключ Gemini у налаштуваннях.",
+  "translationErrorPayment": "На рахунку Gemini закінчилися кошти. Поповніть баланс і повторіть.",
+  "translationErrorNetwork": "Помилка з’єднання. Перевірте мережу та спробуйте ще раз.",
+  "translationErrorValidation": "Не вдалося перевірити переклад цього фрагмента. Спробуйте ще раз.",
+  "translationErrorRequest": "Сервіс перекладу відхилив запит. Спробуйте пізніше.",
+  "translationErrorBlocked": "Google заблокував переклад: «{message}»",
+  "translationErrorGeneric": "Не вдалося виконати переклад. Спробуйте ще раз.",
+  "recapTruncatedNotice": "Показано останні розділи, щоб переказ зібрався швидше."
 }

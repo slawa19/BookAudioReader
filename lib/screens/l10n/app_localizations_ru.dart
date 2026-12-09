@@ -840,4 +840,45 @@ class AppLocalizationsRu extends AppLocalizations {
   @override
   String get quoteAudioCustom =>
       'Выбрана своя граница — звук создаётся отдельно';
+
+  @override
+  String get continueChapterTranslation => 'Продолжить перевод';
+
+  @override
+  String get translationLanguageGlobalHint => 'Применяется ко всем книгам';
+
+  @override
+  String get translationErrorTitle => 'Не удалось перевести';
+
+  @override
+  String get translationErrorKey => 'Проверьте ключ Gemini в настройках.';
+
+  @override
+  String get translationErrorPayment =>
+      'На счёте Gemini закончились средства. Пополните баланс и повторите.';
+
+  @override
+  String get translationErrorNetwork =>
+      'Ошибка соединения. Проверьте сеть и повторите попытку.';
+
+  @override
+  String get translationErrorValidation =>
+      'Не удалось проверить перевод этого фрагмента. Попробуйте ещё раз.';
+
+  @override
+  String get translationErrorRequest =>
+      'Сервис перевода отклонил запрос. Попробуйте позже.';
+
+  @override
+  String translationErrorBlocked(String message) {
+    return 'Google заблокировал перевод: «$message»';
+  }
+
+  @override
+  String get translationErrorGeneric =>
+      'Не удалось выполнить перевод. Попробуйте ещё раз.';
+
+  @override
+  String get recapTruncatedNotice =>
+      'Показаны последние главы, чтобы пересказ собрался быстрее.';
 }

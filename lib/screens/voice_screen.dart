@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../book/model.dart';
+import '../library/library.dart';
 import '../playback/voice_sample.dart';
 import '../tts/voices.dart';
 import 'common.dart';
@@ -42,7 +43,14 @@ class _VoiceScreenState extends State<VoiceScreen> {
     return s.library.bookVoice(book.id) ?? _asSettings;
   }
 
-  String _language(BuildContext context) => widget.book?.language ?? context.l10n.localeName;
+  String _language(BuildContext context) {
+    final book = widget.book;
+    if (book == null) return context.l10n.localeName;
+    if (s.library.bookNarrationSource(book.id) == NarrationSource.translation) {
+      return s.effectiveTranslationLanguage(context.l10n.localeName);
+    }
+    return book.language;
+  }
 
   /// The voice that voices the book of this screen (or the book of the current listening — for the app voice).
   String _effectiveVoice() {

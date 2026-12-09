@@ -1417,6 +1417,72 @@ abstract class AppLocalizations {
   /// In ru, this message translates to:
   /// **'Выбрана своя граница — звук создаётся отдельно'**
   String get quoteAudioCustom;
+
+  /// No description provided for @continueChapterTranslation.
+  ///
+  /// In ru, this message translates to:
+  /// **'Продолжить перевод'**
+  String get continueChapterTranslation;
+
+  /// No description provided for @translationLanguageGlobalHint.
+  ///
+  /// In ru, this message translates to:
+  /// **'Применяется ко всем книгам'**
+  String get translationLanguageGlobalHint;
+
+  /// No description provided for @translationErrorTitle.
+  ///
+  /// In ru, this message translates to:
+  /// **'Не удалось перевести'**
+  String get translationErrorTitle;
+
+  /// No description provided for @translationErrorKey.
+  ///
+  /// In ru, this message translates to:
+  /// **'Проверьте ключ Gemini в настройках.'**
+  String get translationErrorKey;
+
+  /// No description provided for @translationErrorPayment.
+  ///
+  /// In ru, this message translates to:
+  /// **'На счёте Gemini закончились средства. Пополните баланс и повторите.'**
+  String get translationErrorPayment;
+
+  /// No description provided for @translationErrorNetwork.
+  ///
+  /// In ru, this message translates to:
+  /// **'Ошибка соединения. Проверьте сеть и повторите попытку.'**
+  String get translationErrorNetwork;
+
+  /// No description provided for @translationErrorValidation.
+  ///
+  /// In ru, this message translates to:
+  /// **'Не удалось проверить перевод этого фрагмента. Попробуйте ещё раз.'**
+  String get translationErrorValidation;
+
+  /// No description provided for @translationErrorRequest.
+  ///
+  /// In ru, this message translates to:
+  /// **'Сервис перевода отклонил запрос. Попробуйте позже.'**
+  String get translationErrorRequest;
+
+  /// No description provided for @translationErrorBlocked.
+  ///
+  /// In ru, this message translates to:
+  /// **'Google заблокировал перевод: «{message}»'**
+  String translationErrorBlocked(String message);
+
+  /// No description provided for @translationErrorGeneric.
+  ///
+  /// In ru, this message translates to:
+  /// **'Не удалось выполнить перевод. Попробуйте ещё раз.'**
+  String get translationErrorGeneric;
+
+  /// No description provided for @recapTruncatedNotice.
+  ///
+  /// In ru, this message translates to:
+  /// **'Показаны последние главы, чтобы пересказ собрался быстрее.'**
+  String get recapTruncatedNotice;
 }
 
 class _AppLocalizationsDelegate

@@ -840,4 +840,45 @@ class AppLocalizationsPl extends AppLocalizations {
 
   @override
   String get quoteAudioCustom => 'Własny fragment — osobny klip';
+
+  @override
+  String get continueChapterTranslation => 'Kontynuuj rozdział';
+
+  @override
+  String get translationLanguageGlobalHint => 'Dotyczy wszystkich książek';
+
+  @override
+  String get translationErrorTitle => 'Tłumaczenie nie powiodło się';
+
+  @override
+  String get translationErrorKey => 'Sprawdź klucz Gemini w ustawieniach.';
+
+  @override
+  String get translationErrorPayment =>
+      'Brak środków na koncie Gemini. Doładuj konto i spróbuj ponownie.';
+
+  @override
+  String get translationErrorNetwork =>
+      'Błąd połączenia. Sprawdź sieć i spróbuj ponownie.';
+
+  @override
+  String get translationErrorValidation =>
+      'Nie udało się zweryfikować tłumaczenia tego fragmentu. Spróbuj ponownie.';
+
+  @override
+  String get translationErrorRequest =>
+      'Usługa tłumaczenia odrzuciła zapytanie. Spróbuj później.';
+
+  @override
+  String translationErrorBlocked(String message) {
+    return 'Google zablokował tłumaczenie: „$message”';
+  }
+
+  @override
+  String get translationErrorGeneric =>
+      'Nie udało się przetłumaczyć. Spróbuj ponownie.';
+
+  @override
+  String get recapTruncatedNotice =>
+      'Pokazano ostatnie rozdziały, aby szybciej utworzyć streszczenie.';
 }

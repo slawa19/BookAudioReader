@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 
 import '../book/model.dart';
 import '../library/library.dart';
+import '../translation/engine.dart';
 import '../tts/segments.dart';
 import '../tts/sentences.dart';
 
@@ -16,7 +17,7 @@ enum NarrationErrorKind { payment, modelNotFound, badKey, other }
 
 @immutable
 class NarrationError {
-  const NarrationError(this.kind, this.googleMessage, {this.modelId});
+  const NarrationError(this.kind, this.googleMessage, {this.modelId, this.translationReason});
 
   final NarrationErrorKind kind;
 
@@ -25,6 +26,9 @@ class NarrationError {
 
   /// The model on which the error happened (for 404): the panel names it, not the one selected in settings afterwards.
   final String? modelId;
+
+  /// When playback stops due to translation failure (Spec 006 R17 / D6), preserves the typed reason.
+  final TranslationErrorReason? translationReason;
 }
 
 /// The visible page: from [start] (inclusive) to [end] (exclusive) — a block and an offset.

@@ -2,51 +2,78 @@
 
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math' as math;
 
 import 'package:http/http.dart' as http;
 
+import '../book/bidi.dart';
 import '../book/model.dart';
 import 'engine.dart';
 import 'memory.dart';
 import 'store.dart';
 
+const int recapSummarySchemaVersion = 2;
+
 class CachedChapterSummary {
   const CachedChapterSummary({
     required this.chapterIndex,
+    int? startChapterIndex,
+    this.schemaVersion = recapSummarySchemaVersion,
+    this.title = '',
     required this.parserVersion,
     required this.targetLang,
     required this.model,
     required this.endBlock,
     required this.summary,
-  });
+    this.chapterGenerations = const {},
+  }) : startChapterIndex = startChapterIndex ?? chapterIndex;
 
   final int chapterIndex;
+  final int startChapterIndex;
+  final int schemaVersion;
+  final String title;
   final int parserVersion;
   final String targetLang;
   final String model;
 
   /// Exclusive block index boundary (`book.chapters[chapterIndex].endBlock`).
-  /// A cached summary is valid for [currentBlock] only when `endBlock <= currentBlock` (FR-6).
+  /// A cached summary is valid for reading boundary ONLY when `endBlock <= boundaryBlock` (FR-6).
   final int endBlock;
   final String summary;
+  final Map<int, int> chapterGenerations;
 
   Map<String, Object?> toJson() => {
     'chapterIndex': chapterIndex,
+    'startChapterIndex': startChapterIndex,
+    'schemaVersion': schemaVersion,
+    if (title.isNotEmpty) 'title': title,
     'parserVersion': parserVersion,
     'targetLang': targetLang,
     'model': model,
     'endBlock': endBlock,
     'summary': summary,
+    if (chapterGenerations.isNotEmpty)
+      'chapterGenerations': {for (final e in chapterGenerations.entries) '${e.key}': e.value},
   };
 
-  factory CachedChapterSummary.fromJson(Map<String, Object?> json) => CachedChapterSummary(
-    chapterIndex: json['chapterIndex']! as int,
-    parserVersion: json['parserVersion']! as int,
-    targetLang: json['targetLang']! as String,
-    model: json['model'] as String? ?? defaultTranslationModel,
-    endBlock: json['endBlock']! as int,
-    summary: json['summary']! as String,
-  );
+  factory CachedChapterSummary.fromJson(Map<String, Object?> json) {
+    final chapterIndex = json['chapterIndex']! as int;
+    final rawGens = json['chapterGenerations'] as Map<String, Object?>?;
+    return CachedChapterSummary(
+      chapterIndex: chapterIndex,
+      startChapterIndex: json['startChapterIndex'] as int? ?? chapterIndex,
+      schemaVersion: json['schemaVersion'] as int? ?? 1,
+      title: json['title'] as String? ?? '',
+      parserVersion: json['parserVersion']! as int,
+      targetLang: json['targetLang']! as String,
+      model: json['model'] as String? ?? defaultTranslationModel,
+      endBlock: json['endBlock']! as int,
+      summary: json['summary']! as String,
+      chapterGenerations: rawGens == null
+          ? const {}
+          : {for (final e in rawGens.entries) int.parse(e.key): (e.value! as num).toInt()},
+    );
+  }
 }
 
 class RecapDocument {
@@ -381,13 +408,50 @@ class RecapResult {
   bool get isEmpty => sections.isEmpty && knownCharacters.isEmpty;
 }
 
-/// Filters [TranslationMemory] strictly to entries first seen at or before [maxBlock] (FR-6).
-TranslationMemory filterMemoryUpTo(TranslationMemory source, int maxBlock) => TranslationMemory(
-  entities: [for (final e in source.entities) if (e.firstSeenBlock <= maxBlock) e],
-  terms: [for (final t in source.terms) if (t.firstSeenBlock <= maxBlock) t],
-  actionsIdioms: [for (final a in source.actionsIdioms) if (a.firstSeenBlock <= maxBlock) a],
-  styleCard: source.styleCard,
-);
+/// Filters [TranslationMemory] strictly to entries, aliases, and contrast hints
+/// first seen at or before [maxBlock] (FR-6, Spec 006 R19).
+TranslationMemory filterMemoryUpTo(TranslationMemory source, int maxBlock) {
+  if (maxBlock < 0) return TranslationMemory(styleCard: source.styleCard);
+  return TranslationMemory(
+    entities: [
+      for (final e in source.entities)
+        if (e.firstSeenBlock <= maxBlock)
+          EntityEntry(
+            source: e.source,
+            target: e.target,
+            aliases: [
+              for (final a in e.aliases)
+                if ((e.aliasBlocks[a] ?? e.firstSeenBlock) <= maxBlock) a,
+            ],
+            aliasBlocks: {
+              for (final b in e.aliasBlocks.entries)
+                if (b.value <= maxBlock) b.key: b.value,
+            },
+            genderNote: e.genderNote,
+            firstSeenBlock: e.firstSeenBlock,
+          ),
+    ],
+    terms: [
+      for (final t in source.terms)
+        if (t.firstSeenBlock <= maxBlock)
+          TermEntry(
+            source: t.source,
+            target: t.target,
+            contrastWith: [
+              for (final c in t.contrastWith)
+                if ((t.contrastBlocks[c] ?? t.firstSeenBlock) <= maxBlock) c,
+            ],
+            contrastBlocks: {
+              for (final b in t.contrastBlocks.entries)
+                if (b.value <= maxBlock) b.key: b.value,
+            },
+            firstSeenBlock: t.firstSeenBlock,
+          ),
+    ],
+    actionsIdioms: [for (final a in source.actionsIdioms) if (a.firstSeenBlock <= maxBlock) a],
+    styleCard: source.styleCard,
+  );
+}
 
 class RecapCoordinator {
   RecapCoordinator({
@@ -428,9 +492,12 @@ class RecapCoordinator {
   Future<RecapResult> recapUpTo(
     Book book, {
     required int currentBlock,
+    int? currentOffset,
+    bool boundaryInOriginal = true,
     required String targetLang,
     required bool preferTranslation,
     TranslationStore? translationStore,
+    int Function(int chapterIndex)? chapterGeneration,
     void Function(int doneSteps, int totalSteps)? onProgress,
   }) async {
     final safeBlock = currentBlock.clamp(0, book.blocks.length - 1);
@@ -442,6 +509,49 @@ class RecapCoordinator {
       targetLang: targetLang,
       parserVersion: book.parserVersion,
     );
+
+    final currentChapter = book.chapterOf(safeBlock);
+    final currentChapterCache = translationStore == null
+        ? null
+        : await translationStore.loadChapter(
+            book.id,
+            currentChapter,
+            targetLang: targetLang,
+            parserVersion: book.parserVersion,
+          );
+
+    var memoryMaxBlock = safeBlock;
+    var liveInclusiveEndBlock = safeBlock;
+    String? partialOriginalLastBlockText;
+    if (currentOffset != null) {
+      if (currentOffset <= 0) {
+        liveInclusiveEndBlock = safeBlock - 1;
+        memoryMaxBlock = safeBlock - 1;
+      } else if (boundaryInOriginal) {
+        final origText = book.blocks[safeBlock].text;
+        if (currentOffset >= origText.length) {
+          liveInclusiveEndBlock = safeBlock;
+          memoryMaxBlock = safeBlock;
+        } else {
+          final safeEnd = clampToGraphemeBoundary(origText, currentOffset, roundDown: true);
+          final slice = origText.substring(0, safeEnd).trim();
+          partialOriginalLastBlockText = slice.isEmpty ? null : slice;
+          liveInclusiveEndBlock = safeBlock - 1;
+          memoryMaxBlock = safeBlock - 1;
+        }
+      } else {
+        final trLen = currentChapterCache?.blocks[safeBlock]?.displayText.length;
+        if (trLen != null && currentOffset >= trLen) {
+          liveInclusiveEndBlock = safeBlock;
+          memoryMaxBlock = safeBlock;
+        } else {
+          // Uncertain cross-language alignment for partial translated block: exclude conservatively (R19).
+          liveInclusiveEndBlock = safeBlock - 1;
+          memoryMaxBlock = safeBlock - 1;
+        }
+      }
+    }
+
     final memory = translationStore == null
         ? TranslationMemory()
         : filterMemoryUpTo(
@@ -450,7 +560,7 @@ class RecapCoordinator {
               targetLang: targetLang,
               parserVersion: book.parserVersion,
             ),
-            safeBlock,
+            memoryMaxBlock,
           );
     final knownCharacters = memory.entities;
 
@@ -458,17 +568,20 @@ class RecapCoordinator {
       for (var c = 0; c < book.chapters.length; c++)
         if (book.chapters[c].endBlock <= safeBlock) c,
     ];
-    final currentChapter = book.chapterOf(safeBlock);
+    final completedSet = completedIndices.toSet();
 
     Future<String> chapterTextForRange(int chapterIdx, int fromBlock, int inclusiveToBlock) async {
+      if (inclusiveToBlock < fromBlock) return '';
       ChapterTranslation? tr;
       if (preferTranslation && translationStore != null) {
-        tr = await translationStore.loadChapter(
-          book.id,
-          chapterIdx,
-          targetLang: targetLang,
-          parserVersion: book.parserVersion,
-        );
+        tr = chapterIdx == currentChapter && currentChapterCache != null
+            ? currentChapterCache
+            : await translationStore.loadChapter(
+                book.id,
+                chapterIdx,
+                targetLang: targetLang,
+                parserVersion: book.parserVersion,
+              );
       }
       final parts = <String>[];
       for (var b = fromBlock; b <= inclusiveToBlock; b++) {
@@ -480,24 +593,60 @@ class RecapCoordinator {
       return parts.join('\n');
     }
 
-    // Partition completed chapters into cached (valid endBlock <= safeBlock) vs uncached.
-    final cachedByChapter = <int, CachedChapterSummary>{};
-    final uncachedItems = <({int index, String title, int endBlock, String text})>[];
-    for (final c in completedIndices) {
-      final ch = book.chapters[c];
-      final cached = doc?.chapters[c];
-      // Strict spoiler check: cached chapter summary is usable ONLY if `endBlock <= safeBlock` (FR-6).
-      if (cached != null &&
-          cached.parserVersion == book.parserVersion &&
-          cached.targetLang == targetLang &&
-          cached.endBlock == ch.endBlock &&
-          cached.endBlock <= safeBlock) {
-        cachedByChapter[c] = cached;
+    // Partition completed chapters into valid cached ranges (strict coverage & endBlock <= safeBlock) vs uncached.
+    final validByStart = <int, List<CachedChapterSummary>>{};
+    for (final cached in doc?.chapters.values ?? const <CachedChapterSummary>[]) {
+      if (cached.schemaVersion < recapSummarySchemaVersion) continue;
+      if (cached.parserVersion != book.parserVersion || cached.targetLang != targetLang) continue;
+      if (cached.startChapterIndex < 0 ||
+          cached.startChapterIndex > cached.chapterIndex ||
+          cached.chapterIndex >= book.chapters.length) {
         continue;
       }
+      if (cached.endBlock != book.chapters[cached.chapterIndex].endBlock || cached.endBlock > safeBlock) {
+        continue;
+      }
+      var allValid = true;
+      for (var c = cached.startChapterIndex; c <= cached.chapterIndex; c++) {
+        if (!completedSet.contains(c)) {
+          allValid = false;
+          break;
+        }
+        if (chapterGeneration != null && (cached.chapterGenerations[c] ?? 0) != chapterGeneration(c)) {
+          allValid = false;
+          break;
+        }
+      }
+      if (!allValid) continue;
+      validByStart.putIfAbsent(cached.startChapterIndex, () => []).add(cached);
+    }
+
+    final cachedByStart = <int, CachedChapterSummary>{};
+    final uncachedItems = <({int index, String title, int endBlock, String text})>[];
+    for (var pos = 0; pos < completedIndices.length;) {
+      final c = completedIndices[pos];
+      final candidates = validByStart[c];
+      CachedChapterSummary? best;
+      if (candidates != null && candidates.isNotEmpty) {
+        for (final cand in candidates) {
+          if (best == null || cand.chapterIndex > best.chapterIndex) {
+            best = cand;
+          }
+        }
+      }
+      if (best != null) {
+        cachedByStart[c] = best;
+        while (pos < completedIndices.length && completedIndices[pos] <= best.chapterIndex) {
+          pos++;
+        }
+        continue;
+      }
+      final ch = book.chapters[c];
       final text = await chapterTextForRange(c, ch.firstBlock, ch.endBlock - 1);
-      if (text.isEmpty) continue;
-      uncachedItems.add((index: c, title: ch.title, endBlock: ch.endBlock, text: text));
+      if (text.isNotEmpty) {
+        uncachedItems.add((index: c, title: ch.title, endBlock: ch.endBlock, text: text));
+      }
+      pos++;
     }
 
     // Keep per-chapter summaries whenever <= 6 chapters need work; only coalesce tiny chapters on deep cold starts.
@@ -528,11 +677,21 @@ class RecapCoordinator {
         : uncachedBatches;
 
     final chNow = book.chapters[currentChapter];
-    final liveText = await chapterTextForRange(
+    final wholeLiveEnd = math.min(liveInclusiveEndBlock, chNow.endBlock - 1);
+    final wholeLiveText = await chapterTextForRange(
       currentChapter,
       chNow.firstBlock,
-      safeBlock < chNow.endBlock ? safeBlock : chNow.endBlock - 1,
+      wholeLiveEnd,
     );
+    final liveParts = <String>[
+      if (wholeLiveText.isNotEmpty) wholeLiveText,
+      if (partialOriginalLastBlockText != null &&
+          safeBlock >= chNow.firstBlock &&
+          safeBlock < chNow.endBlock &&
+          book.blocks[safeBlock].isSpoken)
+        partialOriginalLastBlockText,
+    ];
+    final liveText = liveParts.join('\n');
 
     final totalSteps = batchesToRun.length + (liveText.isNotEmpty ? 1 : 0);
     var doneSteps = 0;
@@ -547,10 +706,11 @@ class RecapCoordinator {
         for (final item in batch)
           if (item.title.trim().isNotEmpty) '${item.title}\n${item.text}' else item.text,
       ].join('\n\n');
+      final first = batch.first;
       final last = batch.last;
       final title = batch.length == 1
           ? last.title
-          : '${batch.first.title} – ${last.title}';
+          : '${first.title} – ${last.title}';
       final subset = memory.selectPromptSubset(chapterText: combinedText);
       final resp = await engine.summarize(
         RecapRequest(
@@ -570,26 +730,38 @@ class RecapCoordinator {
       }
       final summary = CachedChapterSummary(
         chapterIndex: last.index,
+        startChapterIndex: first.index,
+        schemaVersion: recapSummarySchemaVersion,
+        title: title,
         parserVersion: book.parserVersion,
         targetLang: targetLang,
         model: model,
         endBlock: last.endBlock,
         summary: resp.summary,
+        chapterGenerations: chapterGeneration == null
+            ? const {}
+            : {for (final item in batch) item.index: chapterGeneration(item.index)},
       );
       await store.saveChapterSummary(book.id, summary, cancelled: cancelled);
-      cachedByChapter[last.index] = summary;
+      cachedByStart[first.index] = summary;
       doneSteps++;
       onProgress?.call(doneSteps, totalSteps);
     }
 
+    final sortedStarts = cachedByStart.keys.toList()..sort();
     final sections = <RecapSection>[];
-    for (final c in completedIndices) {
-      final cached = cachedByChapter[c];
-      if (cached == null || cached.summary.trim().isEmpty) continue;
+    for (final startIdx in sortedStarts) {
+      final cached = cachedByStart[startIdx]!;
+      if (cached.summary.trim().isEmpty) continue;
+      final secTitle = cached.title.isNotEmpty
+          ? cached.title
+          : (cached.startChapterIndex == cached.chapterIndex
+              ? book.chapters[cached.chapterIndex].title
+              : '${book.chapters[cached.startChapterIndex].title} – ${book.chapters[cached.chapterIndex].title}');
       sections.add(
         RecapSection(
-          chapterIndex: c,
-          title: book.chapters[c].title,
+          chapterIndex: cached.startChapterIndex,
+          title: secTitle,
           summary: cached.summary,
           isLivePrefix: false,
         ),

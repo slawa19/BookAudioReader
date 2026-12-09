@@ -218,5 +218,16 @@
   "quoteShareConfirmImage": "PNG teilen",
   "quoteCharCount": "{count} / 1000 Zeichen",
   "quoteAudioCached": "Buch-Audio wiederverwendet",
-  "quoteAudioCustom": "Eigener Ausschnitt — separat vertont"
+  "quoteAudioCustom": "Eigener Ausschnitt — separat vertont",
+  "continueChapterTranslation": "Kapitel fortsetzen",
+  "translationLanguageGlobalHint": "Gilt für alle Bücher",
+  "translationErrorTitle": "Übersetzung fehlgeschlagen",
+  "translationErrorKey": "Prüfe deinen Gemini-Schlüssel in den Einstellungen.",
+  "translationErrorPayment": "Dein Gemini-Guthaben ist aufgebraucht. Lade es auf und versuche es erneut.",
+  "translationErrorNetwork": "Verbindungsfehler. Prüfe das Netzwerk und versuche es erneut.",
+  "translationErrorValidation": "Die Übersetzung dieses Abschnitts konnte nicht geprüft werden. Versuche es erneut.",
+  "translationErrorRequest": "Der Übersetzungsdienst hat die Anfrage abgelehnt. Versuche es später erneut.",
+  "translationErrorBlocked": "Google hat die Übersetzung blockiert: „{message}“",
+  "translationErrorGeneric": "Übersetzung fehlgeschlagen. Bitte versuche es erneut.",
+  "recapTruncatedNotice": "Zeigt die letzten Kapitel, damit die Zusammenfassung schnell bleibt."
 }

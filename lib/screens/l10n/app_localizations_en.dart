@@ -836,4 +836,44 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get quoteAudioCustom => 'Custom excerpt — clip synthesized separately';
+
+  @override
+  String get continueChapterTranslation => 'Continue chapter';
+
+  @override
+  String get translationLanguageGlobalHint => 'Applies to all books';
+
+  @override
+  String get translationErrorTitle => 'Translation failed';
+
+  @override
+  String get translationErrorKey => 'Check your Gemini key in Settings.';
+
+  @override
+  String get translationErrorPayment =>
+      'Your Gemini balance is empty. Top up and try again.';
+
+  @override
+  String get translationErrorNetwork =>
+      'Connection error. Check the network and try again.';
+
+  @override
+  String get translationErrorValidation =>
+      'Couldn’t verify the translation of this passage. Try again.';
+
+  @override
+  String get translationErrorRequest =>
+      'The translation service rejected this request. Try again later.';
+
+  @override
+  String translationErrorBlocked(String message) {
+    return 'Google blocked translation: “$message”';
+  }
+
+  @override
+  String get translationErrorGeneric => 'Translation failed. Please try again.';
+
+  @override
+  String get recapTruncatedNotice =>
+      'Showing the most recent chapters to keep the recap quick.';
 }

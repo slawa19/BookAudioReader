@@ -7,6 +7,7 @@ import '../audio/audio_store.dart';
 import '../book/model.dart';
 import '../library/library.dart';
 import '../library/settings.dart';
+import '../translation/engine.dart';
 import '../tts/book_language.dart';
 import '../tts/engine.dart';
 import '../tts/voices.dart';
@@ -56,6 +57,9 @@ class ChapterDownloadTask {
 
   /// The reason for a permanent error, including the model and the payment link; the text is in googleMessage.
   TtsError? error;
+
+  /// Typed translation failure reason when chapter pre-download failed during translation (Spec 006 R17 / D6).
+  TranslationErrorReason? translationErrorReason;
 
   double get fraction => totalSeconds == 0 ? 1 : (readySeconds / totalSeconds).clamp(0.0, 1.0);
 }
