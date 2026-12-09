@@ -60,6 +60,8 @@ class _QuoteFragmentPickerScreenState extends State<QuoteFragmentPickerScreen> {
   bool _editingSecondary = false;
   late int _windowStart;
   late int _windowEnd;
+  final ScrollController _scrollController = ScrollController();
+  bool _needsScrollToSelection = true;
   bool? _draggingStartHandle;
   ({String word, Offset pos})? _dragLoupe;
 
@@ -79,6 +81,7 @@ class _QuoteFragmentPickerScreenState extends State<QuoteFragmentPickerScreen> {
 
   @override
   void dispose() {
+    _scrollController.dispose();
     _disposePainters();
     super.dispose();
   }
@@ -98,6 +101,7 @@ class _QuoteFragmentPickerScreenState extends State<QuoteFragmentPickerScreen> {
     final s = _activeSpan;
     _windowStart = math.max(0, s.startBlock - 2);
     _windowEnd = math.min(widget.book.blocks.length - 1, s.endBlock + 2);
+    _needsScrollToSelection = true;
     _layoutVersion++;
   }
 
@@ -398,7 +402,19 @@ class _QuoteFragmentPickerScreenState extends State<QuoteFragmentPickerScreen> {
                     }
                   }
 
+                  if (_needsScrollToSelection && firstBox != null) {
+                    _needsScrollToSelection = false;
+                    final headerOffset = _windowStart > 0 ? 52.0 : 0.0;
+                    final targetY = math.max(0.0, 12.0 + headerOffset + firstBox.top - 48.0);
+                    WidgetsBinding.instance.addPostFrameCallback((_) {
+                      if (!mounted || !_scrollController.hasClients) return;
+                      final maxExtent = _scrollController.position.maxScrollExtent;
+                      _scrollController.jumpTo(targetY.clamp(0.0, maxExtent));
+                    });
+                  }
+
                   return SingleChildScrollView(
+                    controller: _scrollController,
                     physics: _draggingStartHandle == null
                         ? const AlwaysScrollableScrollPhysics()
                         : const NeverScrollableScrollPhysics(),
