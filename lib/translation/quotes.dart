@@ -2,6 +2,7 @@
 
 import 'dart:math' as math;
 
+import '../book/bidi.dart';
 import '../book/model.dart';
 import '../book/speech_text.dart';
 
@@ -83,17 +84,6 @@ class ExtractedQuote {
   final bool wasClamped;
 }
 
-int _clampNoSurrogateSplit(String text, int offset, {required bool roundDown}) {
-  final c = offset.clamp(0, text.length);
-  if (c > 0 && c < text.length) {
-    final unit = text.codeUnitAt(c);
-    if (unit >= 0xDC00 && unit <= 0xDFFF) {
-      return roundDown ? c - 1 : math.min(text.length, c + 1);
-    }
-  }
-  return c;
-}
-
 /// Extracts and clamps user-selected quote text across `[span.startBlock .. span.endBlock]` up to [maxChars] (FR-7).
 ExtractedQuote extractQuoteText(
   Book book,
@@ -121,8 +111,8 @@ ExtractedQuote extractQuoteText(
   for (var b = firstB; b <= lastB; b++) {
     final blk = blockAt(b);
     if (!blk.isSpoken || blk.text.trim().isEmpty) continue;
-    final s = b == firstB ? _clampNoSurrogateSplit(blk.text, norm.startOffset, roundDown: true) : 0;
-    var e = b == lastB ? _clampNoSurrogateSplit(blk.text, norm.endOffset, roundDown: true) : blk.text.length;
+    final s = b == firstB ? clampToGraphemeBoundary(blk.text, norm.startOffset, roundDown: true) : 0;
+    var e = b == lastB ? clampToGraphemeBoundary(blk.text, norm.endOffset, roundDown: true) : blk.text.length;
     if (e <= s) continue;
     if (displayParts.isEmpty) {
       actualStartBlock = b;
@@ -136,7 +126,7 @@ ExtractedQuote extractQuoteText(
 
     var slice = blk.text.substring(s, e);
     if (slice.length > remaining) {
-      var cut = _clampNoSurrogateSplit(slice, remaining, roundDown: true);
+      var cut = clampToGraphemeBoundary(slice, remaining, roundDown: true);
       final ws = slice.substring(0, cut).lastIndexOf(RegExp(r'\s'));
       if (ws > cut ~/ 2) cut = ws;
       slice = slice.substring(0, cut).trimRight();
@@ -159,7 +149,7 @@ ExtractedQuote extractQuoteText(
               ),
         ];
         final subBlock = Block(index: b, kind: blk.kind, text: slice, spans: subSpans);
-        final cleaned = speechText(subBlock).text.replaceAll('\u0301', '').trim();
+        final cleaned = speechText(subBlock).text.trim();
         if (cleaned.isNotEmpty) speechParts.add(cleaned);
       }
       clampedEndBlock = b;
@@ -195,18 +185,28 @@ ExtractedQuote extractQuoteText(
 
 List<({int start, int end})> _sentenceBounds(String text) {
   final out = <({int start, int end})>[];
-  final splitter = RegExp(r'[.!?…]+(?=\s+|$)');
+  const closers = r"""」』）】〉》〕〗〛"'”’»\)\]""";
+  final splitter = RegExp(
+    '(?:[。！？｡؟।॥։]+[$closers]*\\s*|[.!?…]+[$closers]*(?=\\s+|\$))',
+  );
   var pos = 0;
   for (final m in splitter.allMatches(text)) {
-    final end = m.end;
+    var end = m.end;
+    while (end > pos && text[end - 1].trim().isEmpty) {
+      end--;
+    }
     if (end > pos) {
       var s = pos;
       while (s < end && text[s].trim().isEmpty) {
         s++;
       }
-      if (s < end) out.add((start: s, end: end));
+      if (s < end) {
+        final cs = clampToGraphemeBoundary(text, s, roundDown: true);
+        final ce = clampToGraphemeBoundary(text, end, roundDown: false);
+        if (ce > cs) out.add((start: cs, end: ce));
+      }
     }
-    pos = end;
+    pos = m.end;
   }
   if (pos < text.length) {
     var s = pos;
@@ -214,7 +214,11 @@ List<({int start, int end})> _sentenceBounds(String text) {
       s++;
     }
     final trimmedEnd = text.trimRight().length;
-    if (s < trimmedEnd) out.add((start: s, end: trimmedEnd));
+    if (s < trimmedEnd) {
+      final cs = clampToGraphemeBoundary(text, s, roundDown: true);
+      final ce = clampToGraphemeBoundary(text, trimmedEnd, roundDown: false);
+      if (ce > cs) out.add((start: cs, end: ce));
+    }
   }
   return out;
 }
@@ -249,7 +253,7 @@ List<({int start, int end})> _sentenceBounds(String text) {
 /// Returns the sentence range `[start, end)` containing or nearest to [offset], clamped cleanly to [maxChars].
 ({int start, int end}) sentenceRangeAt(String text, int offset, {int maxChars = maxQuoteChars}) {
   if (text.trim().isEmpty || maxChars <= 0) return (start: 0, end: 0);
-  final off = _clampNoSurrogateSplit(text, offset, roundDown: true);
+  final off = clampToGraphemeBoundary(text, offset, roundDown: true);
   final bounds = _sentenceBounds(text);
   int start;
   int end;
@@ -277,7 +281,7 @@ List<({int start, int end})> _sentenceBounds(String text) {
   if (end - start > maxChars) {
     // When a single sentence exceeds maxChars (e.g. long punctuationless block on page 2), window around [off].
     if (off >= start + maxChars) {
-      final shiftedStart = _clampNoSurrogateSplit(
+      final shiftedStart = clampToGraphemeBoundary(
         text,
         math.max(start, off - maxChars ~/ 2),
         roundDown: false,
@@ -285,31 +289,67 @@ List<({int start, int end})> _sentenceBounds(String text) {
       final wsStart = text.indexOf(RegExp(r'\S'), shiftedStart);
       if (wsStart >= 0 && wsStart < end) start = wsStart;
     }
-    var cut = _clampNoSurrogateSplit(text, math.min(end, start + maxChars), roundDown: true);
+    var cut = clampToGraphemeBoundary(text, math.min(end, start + maxChars), roundDown: true);
     final slice = text.substring(start, cut);
     final ws = slice.lastIndexOf(RegExp(r'\s'));
     if (ws > slice.length ~/ 2) cut = start + ws;
-    end = _clampNoSurrogateSplit(text, cut, roundDown: true);
+    end = clampToGraphemeBoundary(text, cut, roundDown: true);
     while (end > start && text[end - 1].trim().isEmpty) {
       end--;
     }
   }
   if (end <= start) {
-    end = _clampNoSurrogateSplit(text, math.min(text.length, start + maxChars), roundDown: true);
+    end = clampToGraphemeBoundary(text, math.min(text.length, start + maxChars), roundDown: true);
   }
   return (start: start, end: end);
 }
 
-/// Returns the non-whitespace token `[start, end)` at or nearest to [offset] inside [text].
+enum _ScriptClass { whitespace, punctuation, spaced, han, hiragana, katakana, thai, lao, khmer, myanmar }
+
+final _punctOrSymbolRe = RegExp(r'[\p{P}\p{S}]', unicode: true);
+
+_ScriptClass _classifyCodePoint(int cp) {
+  if (cp == 0x20 || cp == 0x09 || cp == 0x0A || cp == 0x0D || cp == 0x00A0 || String.fromCharCode(cp).trim().isEmpty) {
+    return _ScriptClass.whitespace;
+  }
+  if ((cp >= 0x3400 && cp <= 0x4DBF) ||
+      (cp >= 0x4E00 && cp <= 0x9FFF) ||
+      (cp >= 0xF900 && cp <= 0xFAFF) ||
+      (cp >= 0x20000 && cp <= 0x2FA1F)) {
+    return _ScriptClass.han;
+  }
+  if (cp >= 0x3040 && cp <= 0x309F) return _ScriptClass.hiragana;
+  if ((cp >= 0x30A0 && cp <= 0x30FF) || (cp >= 0x31F0 && cp <= 0x31FF) || (cp >= 0xFF66 && cp <= 0xFF9F)) {
+    return _ScriptClass.katakana;
+  }
+  if (cp >= 0x0E00 && cp <= 0x0E7F) return _ScriptClass.thai;
+  if (cp >= 0x0E80 && cp <= 0x0EFF) return _ScriptClass.lao;
+  if (cp >= 0x1780 && cp <= 0x17FF) return _ScriptClass.khmer;
+  if (cp >= 0x1000 && cp <= 0x109F) return _ScriptClass.myanmar;
+  if (_punctOrSymbolRe.hasMatch(String.fromCharCode(cp))) return _ScriptClass.punctuation;
+  return _ScriptClass.spaced;
+}
+
+bool _isSpacelessScript(_ScriptClass c) =>
+    c == _ScriptClass.han ||
+    c == _ScriptClass.hiragana ||
+    c == _ScriptClass.katakana ||
+    c == _ScriptClass.thai ||
+    c == _ScriptClass.lao ||
+    c == _ScriptClass.khmer ||
+    c == _ScriptClass.myanmar;
+
+/// Returns the word/token `[start, end)` at or nearest to [offset] inside [text] using script-class boundaries.
 ({int start, int end}) wordRangeAt(String text, int offset) {
   if (text.trim().isEmpty) return (start: 0, end: 0);
-  final off = _clampNoSurrogateSplit(text, offset, roundDown: true);
+  final off = clampToGraphemeBoundary(text, offset, roundDown: true);
   final matches = RegExp(r'\S+').allMatches(text);
   RegExpMatch? best;
   var bestDist = 1 << 30;
   for (final m in matches) {
     if (off >= m.start && off <= m.end) {
-      return (start: m.start, end: m.end);
+      best = m;
+      break;
     }
     final dist = off < m.start ? m.start - off : off - m.end;
     if (dist < bestDist) {
@@ -318,7 +358,80 @@ List<({int start, int end})> _sentenceBounds(String text) {
     }
   }
   if (best == null) return (start: 0, end: 0);
-  return (start: best.start, end: best.end);
+
+  final tokStart = best.start;
+  final tokEnd = best.end;
+  final tok = text.substring(tokStart, tokEnd);
+  final clusters = graphemeClusterStarts(tok);
+  if (clusters.isEmpty) return (start: tokStart, end: tokEnd);
+
+  final runs = <({_ScriptClass cls, int start, int end, List<int> clusterStarts})>[];
+  for (var i = 0; i < clusters.length; i++) {
+    final cStart = clusters[i];
+    final cEnd = i + 1 < clusters.length ? clusters[i + 1] : tok.length;
+    final cp = tok.substring(cStart, cEnd).runes.first;
+    final cls = _classifyCodePoint(cp);
+    if (runs.isEmpty || runs.last.cls != cls) {
+      runs.add((cls: cls, start: cStart, end: cEnd, clusterStarts: [cStart]));
+    } else {
+      final prev = runs.removeLast();
+      runs.add((cls: cls, start: prev.start, end: cEnd, clusterStarts: [...prev.clusterStarts, cStart]));
+    }
+  }
+
+  final relOff = (off - tokStart).clamp(0, tok.length);
+  ({_ScriptClass cls, int start, int end, List<int> clusterStarts})? picked;
+  var pickedDist = 1 << 30;
+  for (final r in runs) {
+    if (r.cls == _ScriptClass.punctuation) continue;
+    if (relOff >= r.start && relOff < r.end) {
+      picked = r;
+      break;
+    }
+    final d = relOff < r.start ? r.start - relOff : relOff - r.end;
+    if (d <= pickedDist) {
+      pickedDist = d;
+      picked = r;
+    }
+  }
+  if (picked == null) return (start: tokStart, end: tokEnd);
+
+  if (!_isSpacelessScript(picked.cls)) {
+    final hasSpaceless = runs.any((r) => _isSpacelessScript(r.cls));
+    if (!hasSpaceless) {
+      var s = 0;
+      while (s < runs.length && runs[s].cls == _ScriptClass.punctuation) {
+        s++;
+      }
+      var endIdx = runs.length;
+      while (endIdx > s && runs[endIdx - 1].cls == _ScriptClass.punctuation) {
+        endIdx--;
+      }
+      if (s < endIdx) {
+        return (start: tokStart + runs[s].start, end: tokStart + runs[endIdx - 1].end);
+      }
+    }
+    return (start: tokStart + picked.start, end: tokStart + picked.end);
+  }
+
+  final cs = picked.clusterStarts;
+  if (cs.length <= 4) {
+    return (start: tokStart + picked.start, end: tokStart + picked.end);
+  }
+  var cIdx = 0;
+  for (var i = 0; i < cs.length; i++) {
+    final cEnd = i + 1 < cs.length ? cs[i + 1] : picked.end;
+    if (relOff >= cs[i] && relOff <= cEnd) {
+      cIdx = i;
+      break;
+    }
+  }
+  const windowClusters = 3;
+  final startCluster = (cIdx - 1).clamp(0, cs.length - windowClusters);
+  final endCluster = startCluster + windowClusters;
+  final winStart = cs[startCluster];
+  final winEnd = endCluster < cs.length ? cs[endCluster] : picked.end;
+  return (start: tokStart + winStart, end: tokStart + winEnd);
 }
 
 /// Snaps a dragged boundary [offset] cleanly to a word boundary ([isStart] -> start of word; otherwise end of word).

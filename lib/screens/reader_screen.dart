@@ -77,6 +77,8 @@ class ReaderScreenState extends State<ReaderScreen> {
   final Map<int, int> _loadedChapterGens = {};
   String _loadedTranslationLang = '';
   String? _localeCode;
+  ViewMode? _lastLayoutViewMode;
+  String? _lastLayoutLang;
   int _loadSeq = 0;
   int _translationRevision = 0;
   bool _translatingVisible = false;
@@ -423,6 +425,11 @@ class ReaderScreenState extends State<ReaderScreen> {
 
   // --- layout -----------------------------------------------------------------------------------------
 
+  bool? _narrationSideForBilingual() =>
+      s.library.bookViewMode(book.id) == ViewMode.bilingual
+          ? s.library.bookNarrationSource(book.id) == NarrationSource.original
+          : null;
+
   void _ensureLayout(PageStyle style, Size column) {
     final viewMode = s.library.bookViewMode(book.id);
     final lang = viewMode == ViewMode.original ? '' : _effectiveTargetLang();
@@ -445,13 +452,30 @@ class ReaderScreenState extends State<ReaderScreen> {
     final held = _selectedAt ?? (follow ? at : pending ?? _heldAfterClose);
     _heldAfterClose = null;
     final visible = _layout == null ? null : _current;
-    final retain = held != null && visible != null && visible.contains(held.block, held.offset);
-    // The held place defines visibility, and the start remains from the already shown page.
-    final from = visible != null && (held == null || retain)
-        ? ReadingPosition(visible.firstBlock, visible.firstOffset)
-        : held == null ? _anchor : ReadingPosition(held.block, 0);
+    final reprChanged =
+        (_lastLayoutViewMode != null && _lastLayoutViewMode != viewMode) ||
+        (_lastLayoutLang != null && _lastLayoutLang != lang && _lastLayoutLang!.isNotEmpty && lang.isNotEmpty);
+    _lastLayoutViewMode = viewMode;
+    _lastLayoutLang = lang;
+    final anchorBlock = visible?.firstBlock ?? _anchor.block;
+    if (reprChanged && visible != null) {
+      _anchor = ReadingPosition(anchorBlock, 0);
+    }
+    final side = follow ? _narrationSideForBilingual() : null;
+    final retain = !reprChanged &&
+        held != null &&
+        visible != null &&
+        visible.contains(held.block, held.offset, secondary: side);
+    // Cross-representation changes clamp to (block, 0) in both directions so offsets never overshoot to block + 1.
+    final from = reprChanged
+        ? (follow ? ReadingPosition(at.block, 0) : ReadingPosition(anchorBlock, 0))
+        : (visible != null && (held == null || retain)
+            ? ReadingPosition(visible.firstBlock, visible.firstOffset)
+            : held == null
+            ? _anchor
+            : ReadingPosition(held.block, 0));
     // "Close" already passed the position through the controller (FR-P8); a single re-layout does not overwrite it.
-    _startLayout(from, retain: held, completeRetain: retain,
+    _startLayout(from, retain: reprChanged ? null : held, completeRetain: retain,
         savePosition: !closing && (pending == null || pendingSave),
         move: pending != null && pendingMove, user: pending != null && pendingUser);
   }
@@ -478,11 +502,14 @@ class ReaderScreenState extends State<ReaderScreen> {
     );
     // Up to the held place — no more than the text of one previous page. The first suitable page
     // is shown at once, without an intermediate display of the page the voice has already left.
-    while (completeRetain && retain != null && next.findPage(retain.block, retain.offset) == null && !next.isComplete) {
+    final retainSide = (_selectedAt == null && _pendingGoal == null && _heldAfterClose == null)
+        ? _narrationSideForBilingual()
+        : null;
+    while (completeRetain && retain != null && next.findPage(retain.block, retain.offset, secondary: retainSide) == null && !next.isComplete) {
       next.advancePage();
     }
     _cancelPageRequest();
-    final target = retain == null ? 0 : next.findPage(retain.block, retain.offset);
+    final target = retain == null ? 0 : next.findPage(retain.block, retain.offset, secondary: retainSide);
     if (target != null) {
       _installLayout(next, target, metrics, savePosition: savePosition, move: move, user: user);
       return;
@@ -532,7 +559,12 @@ class ReaderScreenState extends State<ReaderScreen> {
     if (!mounted) return;
     final pending = _pendingLayout!;
     final goal = _pendingGoal!;
-    final target = pending.findPage(goal.block, goal.offset, preferredPage: identical(pending, _layout) ? _page : null);
+    final target = pending.findPage(
+      goal.block,
+      goal.offset,
+      preferredPage: identical(pending, _layout) ? _page : null,
+      secondary: _following ? _narrationSideForBilingual() : null,
+    );
     if (target == null && identical(pending, _layout) && !pending.isLoadingPrevious &&
         (pending.isComplete || pending.pages.last.chapter > book.chapterOf(goal.block))) {
       // The catch-up exhausted the chapter without a target — an ordinary search from its block.
@@ -635,8 +667,8 @@ class ReaderScreenState extends State<ReaderScreen> {
     done?.complete();
   }
 
-  void _goToPlace(int block, int offset, {bool user = true}) {
-    final target = layout.findPage(block, offset, preferredPage: _page);
+  void _goToPlace(int block, int offset, {bool user = true, bool? secondary}) {
+    final target = layout.findPage(block, offset, preferredPage: _page, secondary: secondary);
     final changingMetrics = _pendingLayout != null && _pendingMetrics != _shownMetrics;
     if (!changingMetrics && target != null &&
         (!user || target == _page)) {
@@ -645,14 +677,14 @@ class ReaderScreenState extends State<ReaderScreen> {
       return;
     }
     if (_pendingLayout != null) {
-      if (_current.contains(block, offset)) {
+      if (_current.contains(block, offset, secondary: secondary)) {
         setState(() => _startLayout(_pagePosition, retain: ReadingPosition(block, offset), completeRetain: true));
       } else {
-        goToPosition(ReadingPosition(block, offset), user: user);
+        goToPosition(ReadingPosition(block, offset), user: user, secondary: secondary);
       }
       return;
     }
-    goToPosition(ReadingPosition(block, offset), user: user);
+    goToPosition(ReadingPosition(block, offset), user: user, secondary: secondary);
   }
 
   void _goToCalculatedPage(int target, {required bool user}) {
@@ -670,8 +702,8 @@ class ReaderScreenState extends State<ReaderScreen> {
   }
 
   /// A ready place keeps the page, a near one is computed up to, a far one is searched from the block start.
-  void goToPosition(ReadingPosition place, {bool user = true}) {
-    final shown = layout.findPage(place.block, place.offset, preferredPage: _page);
+  void goToPosition(ReadingPosition place, {bool user = true, bool? secondary}) {
+    final shown = layout.findPage(place.block, place.offset, preferredPage: _page, secondary: secondary);
     final changingMetrics = _pendingLayout != null && _pendingMetrics != _shownMetrics;
     if (!user && !changingMetrics && shown != null) {
       _goToCalculatedPage(shown, user: user);
@@ -1011,18 +1043,20 @@ class ReaderScreenState extends State<ReaderScreen> {
           (_animatingTo != null && !_programmatic);
       // The voice advanced into the page that the reader flipped forward. A plain event or a height change
       // does not do that: the previous place must be outside the same page.
+      final side = _narrationSideForBilingual();
       if (!_following && !choosing && !gesture && _pendingLayout == null && _layout != null &&
           state == NarrationState.playing && at != null && previousAt != null &&
           (at.block > previousAt.block || (at.block == previousAt.block && at.offset > previousAt.offset)) &&
-          !_current.contains(previousAt.block, previousAt.offset) && _current.contains(at.block, at.offset)) {
+          !_current.contains(previousAt.block, previousAt.offset, secondary: side) &&
+          _current.contains(at.block, at.offset, secondary: side)) {
         _following = true;
       }
       if (!choosing && !gesture && _following && at != null && _layout != null &&
           state != NarrationState.idle) {
-        if (command && !_current.contains(at.block, at.offset)) {
-          goToPosition(at, user: false);
+        if (command && !_current.contains(at.block, at.offset, secondary: side)) {
+          goToPosition(at, user: false, secondary: side);
         } else {
-          _goToPlace(at.block, at.offset, user: false);
+          _goToPlace(at.block, at.offset, user: false, secondary: side);
         }
       }
     }
@@ -1038,10 +1072,11 @@ class ReaderScreenState extends State<ReaderScreen> {
     });
     final at = soundingPosition;
     if (at != null) {
-      if (_current.contains(at.block, at.offset)) {
-        _goToPlace(at.block, at.offset, user: false);
+      final side = _narrationSideForBilingual();
+      if (_current.contains(at.block, at.offset, secondary: side)) {
+        _goToPlace(at.block, at.offset, user: false, secondary: side);
       } else {
-        goToPosition(at, user: false);
+        goToPosition(at, user: false, secondary: side);
       }
     }
   }
@@ -1116,11 +1151,12 @@ class ReaderScreenState extends State<ReaderScreen> {
     );
     final b = hit.block;
     if (b == null || !book.blocks[b].isSpoken) return;
-    final primaryFrags = _current.fragments.where((f) => f.block == b && !f.secondary).toList();
-    if (primaryFrags.isEmpty) return;
+    final useSecondary = hit.secondary && viewMode == ViewMode.bilingual;
+    final targetFrags = _current.fragments.where((f) => f.block == b && f.secondary == useSecondary).toList();
+    if (targetFrags.isEmpty) return;
     _setPanels(false);
-    final frag = primaryFrags.first;
-    final blockText = (activeTranslations[b] ?? book.blocks[b]).text;
+    final frag = targetFrags.first;
+    final blockText = useSecondary ? book.blocks[b].text : (activeTranslations[b] ?? book.blocks[b]).text;
     final exactOffset = textOffsetAt(
       book: book,
       page: _current,
@@ -1128,6 +1164,7 @@ class ReaderScreenState extends State<ReaderScreen> {
       columnWidth: _column.width,
       p: local,
       translatedBlocks: activeTranslations,
+      preferSecondary: useSecondary,
     );
     final hitOff = exactOffset != null && exactOffset.block == b ? exactOffset.offset : frag.start;
     final sentence = sentenceRangeAt(blockText, hitOff, maxChars: maxQuoteChars);
@@ -1142,6 +1179,7 @@ class ReaderScreenState extends State<ReaderScreen> {
         startOffset: sentence.start,
         endBlock: b,
         endOffset: sentence.end,
+        secondary: useSecondary,
       );
     });
   }
@@ -1163,9 +1201,12 @@ class ReaderScreenState extends State<ReaderScreen> {
       columnWidth: _column.width,
       p: local,
       translatedBlocks: activeTranslations,
+      preferSecondary: sel.secondary,
     );
     if (hit == null) return;
-    final hitBlockText = (activeTranslations[hit.block] ?? book.blocks[hit.block]).text;
+    final hitBlockText = sel.secondary
+        ? book.blocks[hit.block].text
+        : (activeTranslations[hit.block] ?? book.blocks[hit.block]).text;
     var snapped = snapWordOffset(hitBlockText, hit.offset, isStart: isStart);
 
     // Cross-over handling: if dragged past the opposite handle, seamlessly swap roles under the same pointer.
@@ -1197,7 +1238,11 @@ class ReaderScreenState extends State<ReaderScreen> {
       endBlock: nextEndB,
       endOffset: nextEndO,
     );
-    final extracted = extractQuoteText(book, candidate, translatedBlocks: activeTranslations);
+    final extracted = extractQuoteText(
+      book,
+      candidate,
+      translatedBlocks: sel.secondary ? const {} : activeTranslations,
+    );
     if (extracted.displayText.isEmpty) return;
     final c = extracted.clampedSpan;
     final nextSelection = (
@@ -1205,6 +1250,7 @@ class ReaderScreenState extends State<ReaderScreen> {
       startOffset: c.startOffset,
       endBlock: c.endBlock,
       endOffset: c.endOffset,
+      secondary: sel.secondary,
     );
     if (nextSelection != sel) {
       unawaited(HapticFeedback.selectionClick());
@@ -1253,7 +1299,10 @@ class ReaderScreenState extends State<ReaderScreen> {
       var norm = result.span.normalized();
       final readerUsesTrans = s.library.bookViewMode(book.id) != ViewMode.original &&
           _translatedBlocks.containsKey(norm.startBlock);
-      if (result.isTranslated != readerUsesTrans) {
+      final targetSecondary = s.library.bookViewMode(book.id) == ViewMode.bilingual &&
+          !result.isTranslated &&
+          _translatedBlocks.containsKey(norm.startBlock);
+      if (result.isTranslated != readerUsesTrans && !targetSecondary) {
         if (norm.startBlock == norm.endBlock && _translatedBlocks.containsKey(norm.startBlock)) {
           final origText = book.blocks[norm.startBlock].text;
           final transText = _translatedBlocks[norm.startBlock]!.text;
@@ -1280,7 +1329,7 @@ class ReaderScreenState extends State<ReaderScreen> {
         }
       }
       final onCurrent = _current.fragments.any(
-        (f) => !f.secondary && f.block >= norm.startBlock && f.block <= norm.endBlock,
+        (f) => f.secondary == targetSecondary && f.block >= norm.startBlock && f.block <= norm.endBlock,
       );
       if (onCurrent) {
         setState(() {
@@ -1291,10 +1340,16 @@ class ReaderScreenState extends State<ReaderScreen> {
             startOffset: norm.startOffset,
             endBlock: norm.endBlock,
             endOffset: norm.endOffset,
+            secondary: targetSecondary,
           );
         });
       } else {
-        final targetPage = layout.findPage(norm.startBlock, norm.startOffset, preferredPage: _page);
+        final targetPage = layout.findPage(
+          norm.startBlock,
+          norm.startOffset,
+          preferredPage: _page,
+          secondary: targetSecondary,
+        );
         if (targetPage != null) {
           setState(() {
             _cancelPending();
@@ -1308,11 +1363,12 @@ class ReaderScreenState extends State<ReaderScreen> {
               startOffset: norm.startOffset,
               endBlock: norm.endBlock,
               endOffset: norm.endOffset,
+              secondary: targetSecondary,
             );
           });
         } else {
           _clearSelection();
-          _goToPlace(norm.startBlock, norm.startOffset);
+          _goToPlace(norm.startBlock, norm.startOffset, secondary: targetSecondary);
         }
       }
     }
@@ -2036,7 +2092,10 @@ class ReaderScreenState extends State<ReaderScreen> {
                   padding: const EdgeInsets.symmetric(horizontal: 12),
                 ),
                 onPressed: () {
-                  final isTrans = viewMode != ViewMode.original && _translatedBlocks.containsKey(span.startBlock);
+                  final sel = _quoteSelection;
+                  final isTrans = sel != null
+                      ? (!sel.secondary && viewMode != ViewMode.original && _translatedBlocks.containsKey(span.startBlock))
+                      : (viewMode != ViewMode.original && _translatedBlocks.containsKey(span.startBlock));
                   unawaited(
                     _openQuoteBuilderForSpan(
                       span,

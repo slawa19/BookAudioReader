@@ -4,8 +4,12 @@ import 'dart:math' as math;
 
 import 'package:flutter/widgets.dart';
 
+import '../book/bidi.dart';
 import '../book/model.dart';
 import 'page_style.dart';
+
+TextDirection flutterTextDirection(BookTextDirection d) =>
+    d == BookTextDirection.rtl ? TextDirection.rtl : TextDirection.ltr;
 
 /// Observing actual measurements in tests; the book text is not passed here.
 @visibleForTesting
@@ -24,6 +28,7 @@ class PageFragment {
     required this.height,
     this.imageSize,
     this.secondary = false,
+    this.textDirection = TextDirection.ltr,
   });
 
   final int block;
@@ -37,6 +42,9 @@ class PageFragment {
 
   /// True for the paired original text block in Bilingual mode (Spec 004, FR-5).
   final bool secondary;
+
+  /// Base paragraph direction resolved from the full logical block (UAX #9).
+  final TextDirection textDirection;
 
   bool get isImage => imageSize != null;
 }
@@ -54,9 +62,10 @@ class BookPageLayout {
   int get lastEnd => fragments.last.end;
 
 
-  /// Whether the place (block, offset) is on this page.
-  bool contains(int block, int offset) {
+  /// Whether the place (block, offset) is on this page (side-qualified when [secondary] is provided).
+  bool contains(int block, int offset, {bool? secondary}) {
     for (final f in fragments) {
+      if (secondary != null && f.secondary != secondary) continue;
       if (f.block == block && offset >= f.start && (offset < f.end || (offset == f.end && f.end == f.start))) {
         return true;
       }
@@ -104,22 +113,32 @@ class ChapterPagination extends ChangeNotifier {
   }
 
   /// The end of a text block belongs to the next block. Empty images and dividers are visible places.
-  (int, int) _place(int block, int offset) {
+  (int, int) _place(int block, int offset, {bool? secondary}) {
     block = block.clamp(0, _book.blocks.length - 1);
     final origLen = _book.blocks[block].text.length;
     final primLen = _primaryBlock(block).text.length;
     if (_bilingual && _translatedBlocks.containsKey(block)) {
-      if (offset < math.max(origLen, primLen)) {
-        return (block, 0);
+      if (secondary == null) {
+        if (offset < math.max(origLen, primLen)) {
+          return (block, 0);
+        }
+        offset = primLen;
+      } else {
+        final activeLen = secondary ? origLen : primLen;
+        if (offset < activeLen) {
+          return (block, offset);
+        }
+        offset = activeLen;
       }
-      offset = primLen;
     } else if (_translatedBlocks.containsKey(block) && offset < origLen && offset >= primLen) {
       offset = primLen > 0 ? primLen - 1 : 0;
     } else {
       offset = offset.clamp(0, primLen);
     }
     while (block < _book.blocks.length) {
-      final b = _primaryBlock(block);
+      final b = (secondary == true && _bilingual && _translatedBlocks.containsKey(block))
+          ? _book.blocks[block]
+          : _primaryBlock(block);
       if (offset < b.text.length || (b.text.isEmpty && _visualEmpty(b))) return (block, offset);
       block++;
       offset = 0;
@@ -127,15 +146,22 @@ class ChapterPagination extends ChangeNotifier {
     return (_book.blocks.length, 0);
   }
 
+  static int _sideOrder(bool secondary) => secondary ? 0 : 1;
+
   bool _visualEmpty(Block b) => b.kind == BlockKind.image || b.kind == BlockKind.separator;
-  /// The number of the page the place (block, offset) is on.
-  int pageOf(int block, int offset) {
+  /// The number of the page the place (block, offset) is on, ordered by `(block, side, offset)`.
+  int pageOf(int block, int offset, {bool? secondary}) {
+    final targetSide = (_bilingual && _translatedBlocks.containsKey(block) && secondary == true) ? 0 : 1;
     var lo = 0;
     var hi = pages.length - 1;
     while (lo < hi) {
       final mid = (lo + hi + 1) >> 1;
       final f = pages[mid].fragments.first;
-      if (f.block < block || (f.block == block && f.start <= offset)) {
+      final fSide = (_bilingual && _translatedBlocks.containsKey(f.block)) ? _sideOrder(f.secondary) : 1;
+      final cmpBlock = f.block.compareTo(block);
+      final beforeOrAt = cmpBlock < 0 ||
+          (cmpBlock == 0 && (fSide < targetSide || (fSide == targetSide && f.start <= offset)));
+      if (beforeOrAt) {
         lo = mid;
       } else {
         hi = mid - 1;
@@ -148,26 +174,32 @@ class ChapterPagination extends ChangeNotifier {
 
   /// The ready page of a place. In an overlap the next one is chosen, except the held first [preferredPage].
   /// The last known page does not yet mean the end of the book.
-  int? findPage(int block, int offset, {int? preferredPage}) {
+  int? findPage(int block, int offset, {int? preferredPage, bool? secondary}) {
     if (_pages.isEmpty) return null;
-    final place = _place(block, offset);
+    final place = _place(block, offset, secondary: secondary);
     if (place.$1 == _book.blocks.length) return endsBook(_pages.last) ? _pages.length - 1 : null;
     block = place.$1;
     offset = place.$2;
+    final sideMatch = (_bilingual && _translatedBlocks.containsKey(block)) ? secondary : null;
     // Only the first page of a chapter has an overlap. While the reader is on it, the voice does not change it.
     // In other cases a binary search picks the next page with this place.
     if (preferredPage != null && preferredPage >= 0 && preferredPage < _pages.length) {
       final preferred = _pages[preferredPage];
-      final chapterStart = _place(_book.chapters[preferred.chapter].firstBlock, 0);
+      final chapterStart = _place(_book.chapters[preferred.chapter].firstBlock, 0, secondary: secondary);
       if (preferred.firstBlock == chapterStart.$1 && preferred.firstOffset == 0 &&
-          preferred.contains(block, offset)) {
+          preferred.contains(block, offset, secondary: sideMatch)) {
         return preferredPage;
       }
     }
-    final i = pageOf(block, offset);
+    final i = pageOf(block, offset, secondary: sideMatch);
     final page = _pages[i];
-    return page.contains(block, offset) ||
-        (isComplete && block == page.lastBlock && offset == page.lastEnd) ? i : null;
+    return page.contains(block, offset, secondary: sideMatch) ||
+        (isComplete &&
+            block == page.lastBlock &&
+            offset == page.lastEnd &&
+            (sideMatch == null || page.fragments.last.secondary == sideMatch))
+        ? i
+        : null;
   }
 
   final List<BookPageLayout> _pages = [];
@@ -382,6 +414,32 @@ class _Paginator {
   late List<PageFragment> _cur;
   late double _y;
   late int _chapter;
+  int _dirChapter = -1;
+  List<TextDirection> _origChapterDirs = const [];
+  List<TextDirection> _primaryChapterDirs = const [];
+
+  TextDirection _dirFor(int c, int blockIndex, {required bool secondary}) {
+    if (_dirChapter != c) {
+      final ch = book.chapters[c];
+      _dirChapter = c;
+      _origChapterDirs = [
+        for (final d in resolveParagraphDirections(
+          [for (var k = ch.firstBlock; k < ch.endBlock; k++) book.blocks[k].text],
+        ))
+          flutterTextDirection(d),
+      ];
+      _primaryChapterDirs = [
+        for (final d in resolveParagraphDirections(
+          [for (var k = ch.firstBlock; k < ch.endBlock; k++) _primary(k).text],
+        ))
+          flutterTextDirection(d),
+      ];
+    }
+    final local = blockIndex - book.chapters[c].firstBlock;
+    final list = secondary ? _origChapterDirs : _primaryChapterDirs;
+    if (local < 0 || local >= list.length) return TextDirection.ltr;
+    return list[local];
+  }
 
   BookPageLayout _flush() {
     final page = BookPageLayout(chapter: _chapter, fragments: _cur);
@@ -546,16 +604,17 @@ class _Paginator {
           : _spacingBefore(f.block == ch.firstBlock ? null : _primary(f.block - 1).kind, b.kind);
       final after = f.end != b.text.length ? 0.0 : f.secondary ? lh * 0.2 : heading ? lh * 1.2 : b.kind == BlockKind.image ? lh * 0.6 : (bilingual && translatedBlocks.containsKey(f.block) ? lh * 0.4 : 0.0);
       // A small heading stays whole, as in the forward layout.
+      final dir = _dirFor(page.chapter, f.block, secondary: f.secondary);
       if (heading && f.start == 0 && f.end == b.text.length && before + f.height <= column.height) {
-        out.add(_BackUnit([PageFragment(block: f.block, start: f.start, end: f.end, top: 0, height: f.height, secondary: f.secondary)],
+        out.add(_BackUnit([PageFragment(block: f.block, start: f.start, end: f.end, top: 0, height: f.height, secondary: f.secondary, textDirection: dir)],
             f.height, before: before, topBefore: before, after: after));
         continue;
       }
-      final measured = _measure(b, f.start, f.end, styleOverride: s);
+      final measured = _measure(b, f.start, f.end, styleOverride: s, textDirection: dir);
       for (var i = 0; i < measured.lineStarts.length; i++) {
         final row = PageFragment(block: f.block, start: measured.lineStarts[i],
             end: i + 1 < measured.lineStarts.length ? measured.lineStarts[i + 1] : f.end,
-            top: 0, height: measured.lineHeights[i], secondary: f.secondary);
+            top: 0, height: measured.lineHeights[i], secondary: f.secondary, textDirection: dir);
         final first = i == 0;
         final last = i == measured.lineStarts.length - 1;
         if (b.kind == BlockKind.image && row.start == 0 && out.isNotEmpty && out.last.fragments.last.isImage) {
@@ -585,10 +644,10 @@ class _Paginator {
             previous.secondary == f.secondary &&
             previous.end == f.start && (previous.top + previous.height - top).abs() < 0.01) {
           fragments[fragments.length - 1] = PageFragment(block: f.block, start: previous.start, end: f.end,
-              top: previous.top, height: previous.height + f.height, secondary: f.secondary);
+              top: previous.top, height: previous.height + f.height, secondary: f.secondary, textDirection: f.textDirection);
         } else {
           fragments.add(PageFragment(block: f.block, start: f.start, end: f.end,
-              top: top, height: f.height, imageSize: f.imageSize, secondary: f.secondary));
+              top: top, height: f.height, imageSize: f.imageSize, secondary: f.secondary, textDirection: f.textDirection));
         }
       }
       y += unit.height + unit.after;
@@ -603,6 +662,7 @@ class _Paginator {
       double before = 0, bool beforeAtPageTop = false, double after = 0, bool keepTogether = false}) sync* {
     final block = blockOverride ?? _primary(i);
     final activeStyle = styleOverride ?? style;
+    final dir = _dirFor(_chapter, i, secondary: secondary);
     var at = start;
     final limit = i == _stopBlock && !secondary ? math.min(block.text.length, _stopOffset) : block.text.length;
     if (at >= limit) return;
@@ -619,7 +679,7 @@ class _Paginator {
         final boundary = block.text.substring(at, end).lastIndexOf(RegExp(r'\s'));
         if (boundary >= 0) end = at + boundary + 1;
       }
-      var measured = _measure(block, at, end, styleOverride: activeStyle);
+      var measured = _measure(block, at, end, styleOverride: activeStyle, textDirection: dir);
       if (end < limit && measured.lineStarts.length > 1) {
         end = measured.lineStarts.last;
         measured = _Measured(measured.lineHeights.sublist(0, measured.lineHeights.length - 1),
@@ -629,6 +689,7 @@ class _Paginator {
           blockOverride: block,
           styleOverride: activeStyle,
           secondary: secondary,
+          textDirection: dir,
           before: at == start ? before : 0,
           beforeAtPageTop: beforeAtPageTop,
           after: end == limit ? after : 0,
@@ -641,6 +702,7 @@ class _Paginator {
   /// [beforeAtPageTop]); [keepTogether] — do not split if it fits whole on an empty page.
   Iterable<BookPageLayout> _placeLines(int i, _Measured m,
       {Block? blockOverride, PageStyle? styleOverride, bool secondary = false,
+      TextDirection textDirection = TextDirection.ltr,
       double before = 0, bool beforeAtPageTop = false, double after = 0, bool keepTogether = false}) sync* {
     if (m.lineHeights.isEmpty) return;
     final activeBlock = blockOverride ?? _primary(i);
@@ -673,29 +735,44 @@ class _Paginator {
       var end = k < m.lineStarts.length ? m.lineStarts[k] : m.end;
       // A break inside a long word changes the wrap of the last line. We check exactly the piece
       // that will be drawn, and after the break measure the remaining text again from the new start.
-      h = _measure(activeBlock, start, end, styleOverride: activeStyle).lineHeights.fold(0.0, (a, b) => a + b);
+      h = _measure(activeBlock, start, end, styleOverride: activeStyle, textDirection: textDirection)
+          .lineHeights
+          .fold(0.0, (a, b) => a + b);
       while (h > avail + 0.01 && k > 1) {
         k--;
         end = m.lineStarts[k];
-        h = _measure(activeBlock, start, end, styleOverride: activeStyle).lineHeights.fold(0.0, (a, b) => a + b);
+        h = _measure(activeBlock, start, end, styleOverride: activeStyle, textDirection: textDirection)
+            .lineHeights
+            .fold(0.0, (a, b) => a + b);
       }
       if (h > avail + 0.01 && _cur.isNotEmpty) {
         yield _flush();
         continue;
       }
-      _cur.add(PageFragment(block: i, start: start, end: end, top: _y + sp, height: h, secondary: secondary));
+      _cur.add(PageFragment(
+        block: i,
+        start: start,
+        end: end,
+        top: _y + sp,
+        height: h,
+        secondary: secondary,
+        textDirection: textDirection,
+      ));
       _y += sp + h;
       first = false;
       if (end == m.end) break;
       yield _flush();
-      m = _measure(activeBlock, end, m.end, styleOverride: activeStyle);
+      m = _measure(activeBlock, end, m.end, styleOverride: activeStyle, textDirection: textDirection);
     }
     _y += after;
   }
 
   /// An image is fitted into the page together with the first caption line; a long caption continues in pieces.
   Iterable<BookPageLayout> _placeImage(int i, Block block, {required double gap}) sync* {
-    final caption = block.text.isEmpty ? null : _measure(block, 0, math.min(4096, block.text.length));
+    final dir = _dirFor(_chapter, i, secondary: false);
+    final caption = block.text.isEmpty
+        ? null
+        : _measure(block, 0, math.min(4096, block.text.length), textDirection: dir);
     final captionGap = caption == null ? 0.0 : lh * 0.3;
     final firstLine = caption == null ? 0.0 : caption.lineHeights.first;
     var size = _imageBox(block, column.height - captionGap - firstLine);
@@ -736,26 +813,51 @@ class _Paginator {
     return Size(w, h);
   }
 
-  _Measured _measure(Block block, int start, int end, {PageStyle? styleOverride}) {
+  _Measured _measure(
+    Block block,
+    int start,
+    int end, {
+    PageStyle? styleOverride,
+    TextDirection textDirection = TextDirection.ltr,
+  }) {
     debugPageMeasurement?.call(block.index, start, end);
     final activeStyle = styleOverride ?? style;
-    final tp = piecePainter(activeStyle, block, start, end, width: column.width);
+    final tp = piecePainter(activeStyle, block, start, end, width: column.width, textDirection: textDirection);
     final metrics = tp.computeLineMetrics();
     final heights = <double>[];
     final starts = <int>[];
     final shift = hasIndent(block, start) ? 1 : 0;
-    var y = 0.0;
-    for (var i = 0; i < metrics.length; i++) {
-      heights.add(metrics[i].height);
-      if (i == 0) {
-        starts.add(start);
-      } else {
-        // The line start is the position at the line's left edge. For center alignment (heading, caption) the line's
-        // own start is to the left of the text.
-        final pos = tp.getPositionForOffset(Offset(0.5, y + metrics[i].height / 2)).offset - shift + start;
-        starts.add(math.max(starts.last + 1, pos.clamp(start, end)));
+    if (textDirection == TextDirection.rtl) {
+      var cursor = start;
+      for (var i = 0; i < metrics.length; i++) {
+        heights.add(metrics[i].height);
+        starts.add(cursor);
+        if (i + 1 < metrics.length) {
+          final range = tp.getLineBoundary(TextPosition(offset: (cursor - start) + shift));
+          var nextStart = start + range.end - shift;
+          if (nextStart <= cursor) nextStart = cursor + 1;
+          if (nextStart < end &&
+              block.text.codeUnitAt(nextStart) >= 0xDC00 &&
+              block.text.codeUnitAt(nextStart) <= 0xDFFF) {
+            nextStart++;
+          }
+          cursor = nextStart.clamp(start, end);
+        }
       }
-      y += metrics[i].height;
+    } else {
+      var y = 0.0;
+      for (var i = 0; i < metrics.length; i++) {
+        heights.add(metrics[i].height);
+        if (i == 0) {
+          starts.add(start);
+        } else {
+          // The line start is the position at the line's left edge. For center alignment (heading, caption) the line's
+          // own start is to the left of the text.
+          final pos = tp.getPositionForOffset(Offset(0.5, y + metrics[i].height / 2)).offset - shift + start;
+          starts.add(math.max(starts.last + 1, pos.clamp(start, end)));
+        }
+        y += metrics[i].height;
+      }
     }
     tp.dispose();
     return _Measured(heights, starts, end);
@@ -821,11 +923,18 @@ StrutStyle? pieceStrut(PageStyle style, Block block) => switch (block.kind) {
       _ => null,
     };
 
-TextPainter piecePainter(PageStyle style, Block block, int start, int end, {required double width}) {
+TextPainter piecePainter(
+  PageStyle style,
+  Block block,
+  int start,
+  int end, {
+  required double width,
+  TextDirection textDirection = TextDirection.ltr,
+}) {
   final tp = TextPainter(
     text: pieceSpan(style, block, start, end),
     textAlign: pieceAlign(block),
-    textDirection: TextDirection.ltr,
+    textDirection: textDirection,
     strutStyle: pieceStrut(style, block),
   );
   if (hasIndent(block, start)) {

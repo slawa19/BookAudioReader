@@ -6,11 +6,13 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../book/bidi.dart';
 import '../book/model.dart';
 import '../library/library.dart';
 import '../playback/chapter_download.dart';
 import '../playback/narration.dart';
 import '../reader/page_style.dart';
+import '../reader/pagination.dart';
 import '../translation/coordinator.dart';
 import '../translation/engine.dart';
 import '../translation/quotes.dart';
@@ -60,7 +62,7 @@ class _QuoteBuilderScreenState extends State<QuoteBuilderScreen> {
   late QuoteSpan _origSpan;
   QuoteSpan? _transSpan;
   QuoteSpan? _customSecondarySpan;
-  bool _userEditedSpan = false;
+  late bool _cardUsesTranslation;
   late Map<int, Block> _translatedBlocks;
   late Map<int, String> _translatedSpeech;
   late bool _bilingual;
@@ -109,10 +111,9 @@ class _QuoteBuilderScreenState extends State<QuoteBuilderScreen> {
     return _resolvedLang(context) != book.language;
   }
 
-  bool get _primaryUseTranslation =>
-      _bilingual ||
-      s.library.bookViewMode(book.id) == ViewMode.translation ||
-      _audioSource == NarrationSource.translation;
+  bool get _primaryUseTranslation => _bilingual || _cardUsesTranslation;
+
+  bool get _needsTranslation => _primaryUseTranslation || _audioSource == NarrationSource.translation;
 
   QuoteSpan get _span {
     if (_primaryUseTranslation) {
@@ -212,10 +213,11 @@ class _QuoteBuilderScreenState extends State<QuoteBuilderScreen> {
     _translatedSpeech = Map.of(widget.translatedSpeech);
     final viewMode = s.library.bookViewMode(book.id);
     _bilingual = viewMode == ViewMode.bilingual;
+    _cardUsesTranslation = widget.spanIsTranslated || _bilingual || viewMode == ViewMode.translation;
     _audioSource = s.library.bookNarrationSource(book.id);
     _initSpans();
     _chapterSub = s.translator?.onChapterUpdated.listen(_onChapterUpdated);
-    if (_primaryUseTranslation) {
+    if (_needsTranslation) {
       unawaited(_ensureParentTranslation());
     }
   }
@@ -238,7 +240,7 @@ class _QuoteBuilderScreenState extends State<QuoteBuilderScreen> {
         }
         _transSpan = null;
       });
-      if (_primaryUseTranslation) {
+      if (_primaryUseTranslation || _audioSource == NarrationSource.translation) {
         unawaited(_ensureParentTranslation());
       }
       return;
@@ -272,7 +274,7 @@ class _QuoteBuilderScreenState extends State<QuoteBuilderScreen> {
         );
         _translatedSpeech[entry.key] = entry.value.speechText;
       }
-      if (!_userEditedSpan && _transSpan == null && _isRangeTranslated(_origSpan)) {
+      if (_transSpan == null && _isRangeTranslated(_origSpan)) {
         _transSpan = widget.fullBlockSpan
             ? _fullBlockSpanFor(_origSpan.startBlock, _translatedBlocks)
             : _deriveTranslatedFromOriginal(_origSpan);
@@ -337,7 +339,7 @@ class _QuoteBuilderScreenState extends State<QuoteBuilderScreen> {
             );
             _translatedSpeech[e.key] = e.value.speechText;
           }
-          if (!_userEditedSpan && _transSpan == null && _isRangeTranslated(_origSpan)) {
+          if (_transSpan == null && _isRangeTranslated(_origSpan)) {
             _transSpan = widget.fullBlockSpan
                 ? _fullBlockSpanFor(_origSpan.startBlock, _translatedBlocks)
                 : _deriveTranslatedFromOriginal(_origSpan);
@@ -385,9 +387,18 @@ class _QuoteBuilderScreenState extends State<QuoteBuilderScreen> {
   }
 
   String _speechTextForAudio(ExtractedQuote extracted, QuoteSpan active) {
-    if (_audioSource == NarrationSource.translation || !_primaryUseTranslation) {
-      return extracted.speechText;
+    if (_audioSource == NarrationSource.translation) {
+      if (_primaryUseTranslation) return extracted.speechText;
+      final tSpan = _transSpan ?? (_isRangeTranslated(_origSpan) ? _deriveTranslatedFromOriginal(_origSpan) : null);
+      if (tSpan == null) return '';
+      return extractQuoteText(
+        book,
+        tSpan,
+        translatedBlocks: _translatedBlocks,
+        translatedSpeechByBlock: _translatedSpeech,
+      ).speechText;
     }
+    if (!_primaryUseTranslation) return extracted.speechText;
     final secSpan = _effectiveSecondarySpan(active);
     return extractQuoteText(book, secSpan).speechText;
   }
@@ -458,6 +469,7 @@ class _QuoteBuilderScreenState extends State<QuoteBuilderScreen> {
     var neededH = 0.0;
     final sec = secondaryText?.trim();
     if (sec != null && sec.isNotEmpty) {
+      final secDir = flutterTextDirection(detectTextDirection(sec));
       final secTp = TextPainter(
         text: TextSpan(
           text: sec,
@@ -468,23 +480,25 @@ class _QuoteBuilderScreenState extends State<QuoteBuilderScreen> {
             fontStyle: FontStyle.italic,
           ),
         ),
-        textDirection: TextDirection.ltr,
+        textDirection: secDir,
         textScaler: TextScaler.noScaling,
       )..layout(maxWidth: math.max(40.0, availW - 14.0));
       neededH += secTp.height + 14.0;
       secTp.dispose();
     }
 
+    final trimmedMain = quoteText.trim();
+    final mainDir = flutterTextDirection(detectTextDirection(trimmedMain));
     final mainTp = TextPainter(
       text: TextSpan(
-        text: quoteText.trim(),
+        text: trimmedMain,
         style: TextStyle(
           fontFamily: bookFontFamily,
           fontSize: fontSize,
           height: 1.38,
         ),
       ),
-      textDirection: TextDirection.ltr,
+      textDirection: mainDir,
       textScaler: TextScaler.noScaling,
     )..layout(maxWidth: availW);
     neededH += mainTp.height;
@@ -542,7 +556,7 @@ class _QuoteBuilderScreenState extends State<QuoteBuilderScreen> {
     }
     final resolver = s.quoteAudio;
     final speech = _speechTextForAudio(extracted, activeSpan);
-    if (resolver == null || speech.isEmpty || (_primaryUseTranslation && !_translationReady)) return;
+    if (resolver == null || speech.isEmpty || (_audioSource == NarrationSource.translation && !_translationReady)) return;
 
     if (s.narration.isActive && s.narration.state != NarrationState.paused) {
       s.narration.pause();
@@ -697,7 +711,9 @@ class _QuoteBuilderScreenState extends State<QuoteBuilderScreen> {
     }
 
     final resolver = s.quoteAudio;
-    if (resolver == null || (_primaryUseTranslation && !_translationReady)) return;
+    final needsAudio = _audioSource == NarrationSource.translation && !_translationReady;
+    final needsCard = format == _QuoteExportFormat.mp4 && _primaryUseTranslation && !_translationReady;
+    if (resolver == null || needsAudio || needsCard) return;
     _stopAudioPreview();
     setState(() {
       _busy = true;
@@ -765,21 +781,23 @@ class _QuoteBuilderScreenState extends State<QuoteBuilderScreen> {
     );
     if (!mounted || result == null) return;
     setState(() {
-      _userEditedSpan = true;
       if (_primaryUseTranslation) {
         _transSpan = extractQuoteText(book, result.primary, translatedBlocks: activeTranslations).clampedSpan;
         if (_bilingual && result.secondary != null) {
           _origSpan = extractQuoteText(book, result.secondary!).clampedSpan;
           _customSecondarySpan = _origSpan;
+        } else {
+          _origSpan = _deriveOriginalFromTranslated(_transSpan!);
+          _customSecondarySpan = null;
         }
       } else {
         _origSpan = extractQuoteText(book, result.primary).clampedSpan;
-        _transSpan = null;
+        _transSpan = _isRangeTranslated(_origSpan) ? _deriveTranslatedFromOriginal(_origSpan) : null;
         _customSecondarySpan = null;
       }
       _manualFontSize = null;
     });
-    if (_primaryUseTranslation) {
+    if (_needsTranslation) {
       unawaited(_ensureParentTranslation());
     }
   }
@@ -1045,7 +1063,7 @@ class _QuoteBuilderScreenState extends State<QuoteBuilderScreen> {
             final scheme = theme.colorScheme;
             final l10n = context.l10n;
             final useTrans = _primaryUseTranslation;
-            final needsTranslation = useTrans && !_translationReady;
+            final needsTranslation = _audioSource == NarrationSource.translation && !_translationReady;
             final needsTextTranslation = useTrans && !_translationReady;
             final extracted = extractQuoteText(
               book,
@@ -1079,7 +1097,9 @@ class _QuoteBuilderScreenState extends State<QuoteBuilderScreen> {
                 !_previewPreparing &&
                 !blockedByOverflow &&
                 switch (_selectedFormat) {
-                  _QuoteExportFormat.mp4 || _QuoteExportFormat.ogg => speech.isNotEmpty && !needsTranslation,
+                  _QuoteExportFormat.mp4 =>
+                    speech.isNotEmpty && extracted.displayText.isNotEmpty && !needsTranslation && !needsTextTranslation,
+                  _QuoteExportFormat.ogg => speech.isNotEmpty && !needsTranslation,
                   _QuoteExportFormat.png => extracted.displayText.isNotEmpty && !needsTextTranslation,
                   _QuoteExportFormat.markdown => extracted.displayText.isNotEmpty && !needsTextTranslation,
                 };
@@ -1710,42 +1730,54 @@ class _QuoteCardPreview extends StatelessWidget {
     );
   }
 
-  Widget _buildTextBody(String? sec, Color fg, Color muted, Color accent) => Column(
-    mainAxisSize: MainAxisSize.min,
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    children: [
-      if (sec != null && sec.isNotEmpty) ...[
-        Container(
-          padding: const EdgeInsets.only(left: 10),
-          decoration: BoxDecoration(
-            border: Border(left: BorderSide(color: accent.withValues(alpha: 0.5), width: 2)),
-          ),
-          child: Text(
-            sec,
-            textScaler: TextScaler.noScaling,
-            style: TextStyle(
-              fontFamily: bookFontFamily,
-              fontSize: math.max(10.5, metrics.fontSize * 0.84),
-              height: 1.34,
-              color: muted,
-              fontStyle: FontStyle.italic,
+  Widget _buildTextBody(String? sec, Color fg, Color muted, Color accent) {
+    final trimmedQuote = quoteText.trim();
+    final mainDir = flutterTextDirection(detectTextDirection(trimmedQuote));
+    final secDir = sec != null && sec.isNotEmpty
+        ? flutterTextDirection(detectTextDirection(sec, fallback: detectTextDirection(trimmedQuote)))
+        : mainDir;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (sec != null && sec.isNotEmpty) ...[
+          Directionality(
+            textDirection: secDir,
+            child: Container(
+              padding: const EdgeInsetsDirectional.only(start: 10),
+              decoration: BoxDecoration(
+                border: BorderDirectional(start: BorderSide(color: accent.withValues(alpha: 0.5), width: 2)),
+              ),
+              child: Text(
+                sec,
+                textDirection: secDir,
+                textScaler: TextScaler.noScaling,
+                style: TextStyle(
+                  fontFamily: bookFontFamily,
+                  fontSize: math.max(10.5, metrics.fontSize * 0.84),
+                  height: 1.34,
+                  color: muted,
+                  fontStyle: FontStyle.italic,
+                ),
+              ),
             ),
           ),
+          const SizedBox(height: 14),
+        ],
+        Text(
+          trimmedQuote,
+          textDirection: mainDir,
+          textScaler: TextScaler.noScaling,
+          style: TextStyle(
+            fontFamily: bookFontFamily,
+            fontSize: metrics.fontSize,
+            height: 1.38,
+            color: fg,
+          ),
         ),
-        const SizedBox(height: 14),
       ],
-      Text(
-        quoteText.trim(),
-        textScaler: TextScaler.noScaling,
-        style: TextStyle(
-          fontFamily: bookFontFamily,
-          fontSize: metrics.fontSize,
-          height: 1.38,
-          color: fg,
-        ),
-      ),
-    ],
-  );
+    );
+  }
 }
 
 class _QuoteWaveOverlay extends StatelessWidget {

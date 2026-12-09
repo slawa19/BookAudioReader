@@ -4,8 +4,10 @@ import 'dart:math' as math;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../book/bidi.dart';
 import '../book/model.dart';
 import '../reader/page_style.dart';
+import '../reader/pagination.dart';
 import '../translation/quotes.dart';
 import 'common.dart';
 
@@ -41,6 +43,7 @@ class _MeasuredBlock {
     required this.top,
     required this.height,
     required this.painter,
+    required this.textDirection,
   });
 
   final int blockIndex;
@@ -48,6 +51,7 @@ class _MeasuredBlock {
   final double top;
   final double height;
   final TextPainter painter;
+  final TextDirection textDirection;
 }
 
 class _QuoteFragmentPickerScreenState extends State<QuoteFragmentPickerScreen> {
@@ -119,19 +123,33 @@ class _QuoteFragmentPickerScreenState extends State<QuoteFragmentPickerScreen> {
       return _measured;
     }
     _disposePainters();
-    final out = <_MeasuredBlock>[];
-    var y = 0.0;
+    final visibleBlocks = <(int index, String text)>[];
     for (var b = _windowStart; b <= _windowEnd && b < widget.book.blocks.length; b++) {
       final orig = widget.book.blocks[b];
       if (!orig.isSpoken || orig.text.trim().isEmpty) continue;
       final blk = _activeUsesTranslation ? (widget.translatedBlocks[b] ?? orig) : orig;
       if (blk.text.trim().isEmpty) continue;
+      visibleBlocks.add((b, blk.text));
+    }
+    final dirs = resolveParagraphDirections([for (final entry in visibleBlocks) entry.$2]);
+    final out = <_MeasuredBlock>[];
+    var y = 0.0;
+    for (var i = 0; i < visibleBlocks.length; i++) {
+      final (b, text) = visibleBlocks[i];
+      final dir = flutterTextDirection(dirs[i]);
       final painter = TextPainter(
-        text: TextSpan(text: blk.text, style: style),
-        textDirection: TextDirection.ltr,
+        text: TextSpan(text: text, style: style),
+        textDirection: dir,
         textScaler: scaler,
       )..layout(maxWidth: columnWidth);
-      out.add(_MeasuredBlock(blockIndex: b, text: blk.text, top: y, height: painter.height, painter: painter));
+      out.add(_MeasuredBlock(
+        blockIndex: b,
+        text: text,
+        top: y,
+        height: painter.height,
+        painter: painter,
+        textDirection: dir,
+      ));
       y += painter.height + _blockGap;
     }
     _measured = out;
@@ -387,8 +405,8 @@ class _QuoteFragmentPickerScreenState extends State<QuoteFragmentPickerScreen> {
                   final totalHeight = items.isEmpty ? 48.0 : items.last.top + items.last.height + 44.0;
 
                   final hlRects = <Rect>[];
-                  Rect? firstBox;
-                  Rect? lastBox;
+                  ({Rect rect, TextDirection dir})? firstBox;
+                  ({Rect rect, TextDirection dir})? lastBox;
                   for (final item in items) {
                     if (item.blockIndex < activeSpan.startBlock || item.blockIndex > activeSpan.endBlock) continue;
                     final s = item.blockIndex == activeSpan.startBlock ? activeSpan.startOffset : 0;
@@ -397,15 +415,16 @@ class _QuoteFragmentPickerScreenState extends State<QuoteFragmentPickerScreen> {
                     for (final box in item.painter.getBoxesForSelection(TextSelection(baseOffset: s, extentOffset: e))) {
                       final r = box.toRect().shift(Offset(_hPad, item.top));
                       hlRects.add(r);
-                      firstBox ??= r;
-                      lastBox = r;
+                      final entry = (rect: r, dir: box.direction);
+                      firstBox ??= entry;
+                      lastBox = entry;
                     }
                   }
 
                   if (_needsScrollToSelection && firstBox != null) {
                     _needsScrollToSelection = false;
                     final headerOffset = _windowStart > 0 ? 52.0 : 0.0;
-                    final targetY = math.max(0.0, 12.0 + headerOffset + firstBox.top - 48.0);
+                    final targetY = math.max(0.0, 12.0 + headerOffset + firstBox.rect.top - 48.0);
                     WidgetsBinding.instance.addPostFrameCallback((_) {
                       if (!mounted || !_scrollController.hasClients) return;
                       final maxExtent = _scrollController.position.maxScrollExtent;
@@ -461,23 +480,32 @@ class _QuoteFragmentPickerScreenState extends State<QuoteFragmentPickerScreen> {
                                     width: textWidth,
                                     child: RichText(
                                       text: TextSpan(text: item.text, style: bodyStyle),
+                                      textDirection: item.textDirection,
                                       textScaler: scaler,
                                     ),
                                   ),
                                 if (firstBox != null && lastBox != null) ...[
-                                  _caret(scheme, firstBox.topLeft, firstBox.bottomLeft),
-                                  _caret(scheme, lastBox.topRight, lastBox.bottomRight),
+                                  _caret(
+                                    scheme,
+                                    firstBox.dir == TextDirection.rtl ? firstBox.rect.topRight : firstBox.rect.topLeft,
+                                    firstBox.dir == TextDirection.rtl ? firstBox.rect.bottomRight : firstBox.rect.bottomLeft,
+                                  ),
+                                  _caret(
+                                    scheme,
+                                    lastBox.dir == TextDirection.rtl ? lastBox.rect.topLeft : lastBox.rect.topRight,
+                                    lastBox.dir == TextDirection.rtl ? lastBox.rect.bottomLeft : lastBox.rect.bottomRight,
+                                  ),
                                   _handle(
                                     key: const Key('fragment-handle-start'),
                                     scheme: scheme,
-                                    anchor: firstBox.bottomLeft,
+                                    anchor: firstBox.dir == TextDirection.rtl ? firstBox.rect.bottomRight : firstBox.rect.bottomLeft,
                                     maxWidth: constraints.maxWidth,
                                     isStart: true,
                                   ),
                                   _handle(
                                     key: const Key('fragment-handle-end'),
                                     scheme: scheme,
-                                    anchor: lastBox.bottomRight,
+                                    anchor: lastBox.dir == TextDirection.rtl ? lastBox.rect.bottomLeft : lastBox.rect.bottomRight,
                                     maxWidth: constraints.maxWidth,
                                     isStart: false,
                                   ),

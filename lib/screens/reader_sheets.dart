@@ -1,10 +1,12 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../book/bidi.dart';
 import '../book/model.dart';
 import '../library/library.dart';
 import '../library/settings.dart';
 import '../playback/narration.dart';
 import '../reader/page_style.dart';
+import '../reader/pagination.dart';
 import '../translation/coordinator.dart';
 import '../translation/recap.dart';
 import '../translation/store.dart';
@@ -438,7 +440,12 @@ class _NoteSheetBodyState extends State<_NoteSheetBody> {
         for (final text in texts)
           Padding(
             padding: const EdgeInsets.only(bottom: 8),
-            child: Text(text, textScaler: TextScaler.noScaling, style: widget.style.body.copyWith(color: scheme.onSurface)),
+            child: Text(
+              text,
+              textDirection: flutterTextDirection(detectTextDirection(text)),
+              textScaler: TextScaler.noScaling,
+              style: widget.style.body.copyWith(color: scheme.onSurface),
+            ),
           ),
       ]),
     );
@@ -804,7 +811,11 @@ class _RecapSheetBodyState extends State<_RecapSheetBody> {
                 style: theme.textTheme.titleSmall?.copyWith(color: scheme.onSurface),
               ),
               const SizedBox(height: 4),
-              Text(sec.summary, style: theme.textTheme.bodyMedium?.copyWith(color: scheme.onSurfaceVariant)),
+              Text(
+                sec.summary,
+                textDirection: flutterTextDirection(detectTextDirection(sec.summary)),
+                style: theme.textTheme.bodyMedium?.copyWith(color: scheme.onSurfaceVariant),
+              ),
               const SizedBox(height: 12),
             ],
           ],

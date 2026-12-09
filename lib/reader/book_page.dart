@@ -27,8 +27,9 @@ class PageColors {
   final Color rule;
 }
 
-/// Selected character range inside the rendered book (`startBlock`, `startOffset` to `endBlock`, `endOffset`).
-typedef PageTextSelection = ({int startBlock, int startOffset, int endBlock, int endOffset});
+/// Selected character range inside the rendered book (`startBlock`, `startOffset` to `endBlock`, `endOffset`,
+/// qualified by Bilingual representation [secondary]).
+typedef PageTextSelection = ({int startBlock, int startOffset, int endBlock, int endOffset, bool secondary});
 
 /// One book page: block pieces at precomputed places. Decides nothing itself.
 class BookPage extends StatelessWidget {
@@ -70,20 +71,28 @@ class BookPage extends StatelessWidget {
     final sel = textSelection;
     if (sel != null) {
       for (final f in page.fragments) {
-        if (f.secondary || f.isImage) continue;
-        final block = translatedBlocks[f.block] ?? book.blocks[f.block];
+        if (f.secondary != sel.secondary || f.isImage) continue;
+        final block = f.secondary ? book.blocks[f.block] : (translatedBlocks[f.block] ?? book.blocks[f.block]);
+        final activeStyle = f.secondary ? style.secondary : style;
         if (block.kind == BlockKind.separator) continue;
         if (f.block < sel.startBlock || f.block > sel.endBlock) continue;
         final s = f.block == sel.startBlock ? math.max(f.start, sel.startOffset) : f.start;
         final e = f.block == sel.endBlock ? math.min(f.end, sel.endOffset) : f.end;
         if (e <= s) continue;
-        final tp = piecePainter(style, block, f.start, f.end, width: columnWidth);
+        final tp = piecePainter(
+          activeStyle,
+          block,
+          f.start,
+          f.end,
+          width: columnWidth,
+          textDirection: f.textDirection,
+        );
         final shift = hasIndent(block, f.start) ? 1 : 0;
-        final inset = fragmentInset(style, block);
+        final xInset = f.textDirection == TextDirection.rtl ? 0.0 : fragmentInset(activeStyle, block);
         for (final box in tp.getBoxesForSelection(
           TextSelection(baseOffset: s - f.start + shift, extentOffset: e - f.start + shift),
         )) {
-          selBoxes.add(box.toRect().shift(Offset(inset, f.top)));
+          selBoxes.add(box.toRect().shift(Offset(xInset, f.top)));
         }
         tp.dispose();
       }
@@ -114,7 +123,7 @@ class BookPage extends StatelessWidget {
               right: -8,
               child: DecoratedBox(
                 decoration: BoxDecoration(
-                  color: sel != null && !f.secondary && f.block >= sel.startBlock && f.block <= sel.endBlock
+                  color: sel != null && f.secondary == sel.secondary && f.block >= sel.startBlock && f.block <= sel.endBlock
                       ? const Color(0x00000000)
                       : colors.highlight,
                   borderRadius: BorderRadius.circular(8),
@@ -124,14 +133,24 @@ class BookPage extends StatelessWidget {
         for (final f in page.fragments)
           if ((f.secondary ? book.blocks[f.block] : (translatedBlocks[f.block] ?? book.blocks[f.block])).kind ==
               BlockKind.cite)
-            Positioned(
-              key: ValueKey('rule-${f.block}-${f.start}${f.secondary ? '-s' : ''}'),
-              top: f.top + 2,
-              height: math.max(0, f.height - 4),
-              left: (f.secondary ? style.secondary : style).citeRuleX,
-              width: 2,
-              child: DecoratedBox(decoration: BoxDecoration(color: colors.rule)),
-            ),
+            if (f.textDirection == TextDirection.rtl)
+              Positioned(
+                key: ValueKey('rule-${f.block}-${f.start}${f.secondary ? '-s' : ''}'),
+                top: f.top + 2,
+                height: math.max(0, f.height - 4),
+                right: (f.secondary ? style.secondary : style).citeRuleX,
+                width: 2,
+                child: DecoratedBox(decoration: BoxDecoration(color: colors.rule)),
+              )
+            else
+              Positioned(
+                key: ValueKey('rule-${f.block}-${f.start}${f.secondary ? '-s' : ''}'),
+                top: f.top + 2,
+                height: math.max(0, f.height - 4),
+                left: (f.secondary ? style.secondary : style).citeRuleX,
+                width: 2,
+                child: DecoratedBox(decoration: BoxDecoration(color: colors.rule)),
+              ),
         for (final f in page.fragments) _fragment(f),
       ],
     );
@@ -173,10 +192,11 @@ class BookPage extends StatelessWidget {
         ),
       );
     }
+    final inset = fragmentInset(activeStyle, block);
     return Positioned(
       top: f.top,
-      left: fragmentInset(activeStyle, block),
-      right: 0,
+      left: f.textDirection == TextDirection.rtl ? 0 : inset,
+      right: f.textDirection == TextDirection.rtl ? inset : 0,
       // RichText, like TextPainter, uses the page's explicit style. Text.rich added the system boldText
       // only when painting, although the measurement had no such weight.
       child: RichText(
@@ -190,6 +210,7 @@ class BookPage extends StatelessWidget {
           noteColor: colors.accent,
         ),
         textAlign: pieceAlign(block),
+        textDirection: f.textDirection,
         strutStyle: pieceStrut(activeStyle, block),
         textScaler: TextScaler.noScaling,
         softWrap: true,
@@ -200,10 +221,11 @@ class BookPage extends StatelessWidget {
 
 /// What is under the finger on the page. Coordinates are in the text column's system.
 class PageHit {
-  const PageHit({this.block, this.noteId});
+  const PageHit({this.block, this.noteId, this.secondary = false});
 
   final int? block;
   final String? noteId;
+  final bool secondary;
 }
 
 /// The smallest side of the touch area of a footnote mark (FR-R8: touch targets at least 48 dp).
@@ -220,8 +242,12 @@ PageHit hitTestPage({
   Map<int, Block> translatedBlocks = const {},
 }) {
   int? block;
+  bool secondary = false;
   for (final f in page.fragments) {
-    if (p.dy >= f.top - 4 && p.dy <= f.top + f.height + 4) block = f.block;
+    if (p.dy >= f.top - 4 && p.dy <= f.top + f.height + 4) {
+      block = f.block;
+      secondary = f.secondary;
+    }
   }
   // The 48 × 48 areas of neighboring marks overlap: the mark closest to the touch point opens, not the first in
   // order (gesture review decision G).
@@ -234,9 +260,9 @@ PageHit hitTestPage({
     if (p.dy < f.top - noteTarget || p.dy > f.top + f.height + noteTarget) continue;
     final refs = b.spans.where((sp) => sp.style == SpanStyle.noteRef && sp.start < f.end && sp.end > f.start);
     if (refs.isEmpty) continue;
-    final tp = piecePainter(s, b, f.start, f.end, width: columnWidth);
+    final tp = piecePainter(s, b, f.start, f.end, width: columnWidth, textDirection: f.textDirection);
     final shift = hasIndent(b, f.start) ? 1 : 0;
-    final inset = fragmentInset(s, b);
+    final xInset = f.textDirection == TextDirection.rtl ? 0.0 : fragmentInset(s, b);
     for (final r in refs) {
       final boxes = tp.getBoxesForSelection(
           TextSelection(
@@ -244,7 +270,7 @@ PageHit hitTestPage({
             extentOffset: math.min(r.end, f.end) - f.start + shift,
           ));
       for (final box in boxes) {
-        final glyph = box.toRect().shift(Offset(inset, f.top));
+        final glyph = box.toRect().shift(Offset(xInset, f.top));
         final target = Rect.fromCenter(
           center: glyph.center,
           width: math.max(noteTarget, glyph.width + 16),
@@ -253,13 +279,13 @@ PageHit hitTestPage({
         final distance = (glyph.center - p).distance;
         if (target.contains(p) && distance < bestDistance) {
           bestDistance = distance;
-          best = PageHit(block: f.block, noteId: r.noteId);
+          best = PageHit(block: f.block, noteId: r.noteId, secondary: f.secondary);
         }
       }
     }
     tp.dispose();
   }
-  return best ?? PageHit(block: block);
+  return best ?? PageHit(block: block, secondary: secondary);
 }
 
 /// Visual anchor points on a rendered page for custom start/end quote handles.
@@ -274,52 +300,57 @@ SelectionAnchors? selectionHandleAnchors({
   required PageTextSelection selection,
   Map<int, Block> translatedBlocks = const {},
 }) {
-  Rect? firstBox;
-  Rect? lastBox;
+  ({Rect rect, TextDirection dir})? firstBox;
+  ({Rect rect, TextDirection dir})? lastBox;
   for (final f in page.fragments) {
-    if (f.secondary || f.isImage) continue;
-    final b = translatedBlocks[f.block] ?? book.blocks[f.block];
+    if (f.secondary != selection.secondary || f.isImage) continue;
+    final b = f.secondary ? book.blocks[f.block] : (translatedBlocks[f.block] ?? book.blocks[f.block]);
+    final activeStyle = f.secondary ? style.secondary : style;
     if (b.kind == BlockKind.separator || !b.isSpoken) continue;
     if (f.block < selection.startBlock || f.block > selection.endBlock) continue;
     final s = f.block == selection.startBlock ? math.max(f.start, selection.startOffset) : f.start;
     final e = f.block == selection.endBlock ? math.min(f.end, selection.endOffset) : f.end;
     if (e <= s) continue;
-    final tp = piecePainter(style, b, f.start, f.end, width: columnWidth);
+    final tp = piecePainter(activeStyle, b, f.start, f.end, width: columnWidth, textDirection: f.textDirection);
     final shift = hasIndent(b, f.start) ? 1 : 0;
-    final inset = fragmentInset(style, b);
+    final xInset = f.textDirection == TextDirection.rtl ? 0.0 : fragmentInset(activeStyle, b);
     final boxes = tp.getBoxesForSelection(
       TextSelection(baseOffset: s - f.start + shift, extentOffset: e - f.start + shift),
     );
     tp.dispose();
     for (final box in boxes) {
-      final rect = box.toRect().shift(Offset(inset, f.top));
-      firstBox ??= rect;
-      lastBox = rect;
+      final entry = (rect: box.toRect().shift(Offset(xInset, f.top)), dir: box.direction);
+      firstBox ??= entry;
+      lastBox = entry;
     }
   }
   if (firstBox == null || lastBox == null) return null;
+  final startX = firstBox.dir == TextDirection.rtl ? firstBox.rect.right : firstBox.rect.left;
+  final endX = lastBox.dir == TextDirection.rtl ? lastBox.rect.left : lastBox.rect.right;
   return (
-    startTop: Offset(firstBox.left, firstBox.top),
-    startBottom: Offset(firstBox.left, firstBox.bottom),
-    endTop: Offset(lastBox.right, lastBox.top),
-    endBottom: Offset(lastBox.right, lastBox.bottom),
+    startTop: Offset(startX, firstBox.rect.top),
+    startBottom: Offset(startX, firstBox.rect.bottom),
+    endTop: Offset(endX, lastBox.rect.top),
+    endBottom: Offset(endX, lastBox.rect.bottom),
   );
 }
 
-/// Resolves exact character offset under local point [p] for custom quote selection handles (Spec 004, FR-7).
-({int block, int offset})? textOffsetAt({
+/// Resolves exact character offset and representation side under local point [p] for custom quote selection handles.
+({int block, int offset, bool secondary})? textOffsetAt({
   required Book book,
   required BookPageLayout page,
   required PageStyle style,
   required double columnWidth,
   required Offset p,
   Map<int, Block> translatedBlocks = const {},
+  bool? preferSecondary,
 }) {
   PageFragment? best;
   var bestVerticalDistance = double.infinity;
   for (final f in page.fragments) {
-    if (f.secondary || f.isImage) continue;
-    final b = translatedBlocks[f.block] ?? book.blocks[f.block];
+    if (preferSecondary != null && f.secondary != preferSecondary) continue;
+    if (f.isImage) continue;
+    final b = f.secondary ? book.blocks[f.block] : (translatedBlocks[f.block] ?? book.blocks[f.block]);
     if (b.kind == BlockKind.separator || !b.isSpoken) continue;
     final dy = p.dy < f.top
         ? f.top - p.dy
@@ -331,14 +362,15 @@ SelectionAnchors? selectionHandleAnchors({
     if (dy == 0.0) break;
   }
   if (best == null) return null;
-  final b = translatedBlocks[best.block] ?? book.blocks[best.block];
-  final tp = piecePainter(style, b, best.start, best.end, width: columnWidth);
+  final b = best.secondary ? book.blocks[best.block] : (translatedBlocks[best.block] ?? book.blocks[best.block]);
+  final activeStyle = best.secondary ? style.secondary : style;
+  final tp = piecePainter(activeStyle, b, best.start, best.end, width: columnWidth, textDirection: best.textDirection);
   final shift = hasIndent(b, best.start) ? 1 : 0;
-  final inset = fragmentInset(style, b);
+  final xInset = best.textDirection == TextDirection.rtl ? 0.0 : fragmentInset(activeStyle, b);
   final pos = tp.getPositionForOffset(
-    Offset((p.dx - inset).clamp(0, columnWidth), (p.dy - best.top).clamp(0, best.height)),
+    Offset((p.dx - xInset).clamp(0, columnWidth), (p.dy - best.top).clamp(0, best.height)),
   );
   tp.dispose();
   final off = (best.start + pos.offset - shift).clamp(best.start, best.end);
-  return (block: best.block, offset: off);
+  return (block: best.block, offset: off, secondary: best.secondary);
 }

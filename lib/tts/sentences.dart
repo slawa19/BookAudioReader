@@ -13,19 +13,32 @@
 // Boundaries are searched in the speech text (without footnote marks, `speechText`, A§3) and translated back into block
 // offsets.
 
+import '../book/bidi.dart';
 import '../book/model.dart';
 import '../book/speech_text.dart';
 
-const _enders = {'.', '!', '?', '…'};
-const _closers = {'»', '"', '”', '’', ')', ']'};
-const _openers = {'«', '"', '“', '„', '‘', '(', '['};
+const _unambiguousNoSpaceEnders = {'。', '！', '？', '｡', '؟', '।', '॥', '։'};
+const _enders = {'.', '!', '?', '…', ..._unambiguousNoSpaceEnders};
+const _closers = {'»', '"', '”', '’', "'", ')', ']', '」', '』', '）', '】', '〉', '》', '〕', '〗', '〛'};
+const _openers = {'«', '"', '“', '„', '‘', "'", '(', '[', '「', '『', '（', '【', '〈', '《', '〔', '〖', '〚'};
 const _dashes = {'—', '–', '-'};
 
 bool _isSpace(String c) => c == ' ' || c == '\n' || c == '\t' || c == ' ' || c == '\r';
 
 bool _isLetter(String c) => c.toUpperCase() != c.toLowerCase();
 
-bool _isDigit(String c) => c.codeUnitAt(0) >= 0x30 && c.codeUnitAt(0) <= 0x39;
+bool _isDigit(String c) => c.isNotEmpty && c.codeUnitAt(0) >= 0x30 && c.codeUnitAt(0) <= 0x39;
+
+bool _isHighSurrogate(int cu) => cu >= 0xD800 && cu <= 0xDBFF;
+bool _isLowSurrogate(int cu) => cu >= 0xDC00 && cu <= 0xDFFF;
+
+String _charAt(String text, int index) {
+  final cu = text.codeUnitAt(index);
+  if (_isHighSurrogate(cu) && index + 1 < text.length && _isLowSurrogate(text.codeUnitAt(index + 1))) {
+    return text.substring(index, index + 2);
+  }
+  return text[index];
+}
 
 /// (ii): whether a new sentence may begin with [c]. A lowercase letter — no; a capital, a digit, an opening quote
 /// or bracket — yes; a letter without case (scripts without capitals) and other marks are not checked by rule (ii).
@@ -40,7 +53,25 @@ List<int> sentenceStarts(String text) {
   if (text.isEmpty) return const [];
   final out = <int>[0];
   for (var i = 1; i < text.length; i++) {
-    if (_isSpace(text[i]) || !_isSpace(text[i - 1])) continue;
+    final cur = text[i];
+    if (_isLowSurrogate(cur.codeUnitAt(0)) && _isHighSurrogate(text.codeUnitAt(i - 1))) continue;
+    if (_isSpace(cur)) continue;
+
+    if (!_isSpace(text[i - 1])) {
+      // Unambiguous non-period enders (e.g. 。！？｡؟।॥։) also terminate sentences without following whitespace.
+      if (!_unambiguousNoSpaceEnders.contains(cur) && !_closers.contains(cur)) {
+        var j = i - 1;
+        while (j >= 0 && _closers.contains(text[j])) {
+          j--;
+        }
+        if (j >= 0 && _unambiguousNoSpaceEnders.contains(text[j])) {
+          final snapped = clampToGraphemeBoundary(text, i, roundDown: true);
+          if (out.last != snapped) out.add(snapped);
+        }
+      }
+      continue;
+    }
+
     // Before the spaces — the end of the previous sentence?
     var j = i - 1;
     while (j >= 0 && _isSpace(text[j])) {
@@ -62,8 +93,9 @@ List<int> sentenceStarts(String text) {
       }
       if (k >= text.length) continue;
     }
-    if (!_canStart(text[k])) continue;
-    out.add(i);
+    if (!_canStart(_charAt(text, k))) continue;
+    final snapped = clampToGraphemeBoundary(text, i, roundDown: true);
+    if (out.last != snapped) out.add(snapped);
   }
   return out;
 }
