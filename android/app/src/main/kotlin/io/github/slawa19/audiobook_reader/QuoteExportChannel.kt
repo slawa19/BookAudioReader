@@ -75,6 +75,29 @@ class QuoteExportChannel(private val context: Context, messenger: BinaryMessenge
                         }
                     }
                 }
+                "exportPng" -> {
+                    val cardPngBytes = call.argument<ByteArray>("cardPngBytes")
+                    val outputName = call.argument<String>("outputName") ?: "quote_${System.currentTimeMillis()}.png"
+                    if (cardPngBytes == null) {
+                        result.error("invalid_arguments", "cardPngBytes required", null)
+                    } else {
+                        val exportDir = exportCacheDir()
+                        val output = File(exportDir, File(outputName).name)
+                        worker.execute {
+                            val res = runCatching {
+                                QuoteMediaExporter.cleanStaleExports(exportDir)
+                                output.writeBytes(cardPngBytes)
+                                output.absolutePath
+                            }
+                            main.post {
+                                res.fold(
+                                    onSuccess = { result.success(it) },
+                                    onFailure = { result.error("quote_png_failed", it.message, null) }
+                                )
+                            }
+                        }
+                    }
+                }
                 "shareFile" -> {
                     val path = call.argument<String>("path")
                     val mimeType = call.argument<String>("mimeType") ?: "application/octet-stream"

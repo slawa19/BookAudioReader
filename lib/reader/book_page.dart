@@ -262,6 +262,50 @@ PageHit hitTestPage({
   return best ?? PageHit(block: block);
 }
 
+/// Visual anchor points on a rendered page for custom start/end quote handles.
+typedef SelectionAnchors = ({Offset startTop, Offset startBottom, Offset endTop, Offset endBottom});
+
+/// Computes exact top/bottom points of the first and last glyphs selected on [page], or `null` if none are visible.
+SelectionAnchors? selectionHandleAnchors({
+  required Book book,
+  required BookPageLayout page,
+  required PageStyle style,
+  required double columnWidth,
+  required PageTextSelection selection,
+  Map<int, Block> translatedBlocks = const {},
+}) {
+  Rect? firstBox;
+  Rect? lastBox;
+  for (final f in page.fragments) {
+    if (f.secondary || f.isImage) continue;
+    final b = translatedBlocks[f.block] ?? book.blocks[f.block];
+    if (b.kind == BlockKind.separator || !b.isSpoken) continue;
+    if (f.block < selection.startBlock || f.block > selection.endBlock) continue;
+    final s = f.block == selection.startBlock ? math.max(f.start, selection.startOffset) : f.start;
+    final e = f.block == selection.endBlock ? math.min(f.end, selection.endOffset) : f.end;
+    if (e <= s) continue;
+    final tp = piecePainter(style, b, f.start, f.end, width: columnWidth);
+    final shift = hasIndent(b, f.start) ? 1 : 0;
+    final inset = fragmentInset(style, b);
+    final boxes = tp.getBoxesForSelection(
+      TextSelection(baseOffset: s - f.start + shift, extentOffset: e - f.start + shift),
+    );
+    tp.dispose();
+    for (final box in boxes) {
+      final rect = box.toRect().shift(Offset(inset, f.top));
+      firstBox ??= rect;
+      lastBox = rect;
+    }
+  }
+  if (firstBox == null || lastBox == null) return null;
+  return (
+    startTop: Offset(firstBox.left, firstBox.top),
+    startBottom: Offset(firstBox.left, firstBox.bottom),
+    endTop: Offset(lastBox.right, lastBox.top),
+    endBottom: Offset(lastBox.right, lastBox.bottom),
+  );
+}
+
 /// Resolves exact character offset under local point [p] for custom quote selection handles (Spec 004, FR-7).
 ({int block, int offset})? textOffsetAt({
   required Book book,
@@ -271,20 +315,30 @@ PageHit hitTestPage({
   required Offset p,
   Map<int, Block> translatedBlocks = const {},
 }) {
+  PageFragment? best;
+  var bestVerticalDistance = double.infinity;
   for (final f in page.fragments) {
     if (f.secondary || f.isImage) continue;
     final b = translatedBlocks[f.block] ?? book.blocks[f.block];
     if (b.kind == BlockKind.separator || !b.isSpoken) continue;
-    if (p.dy < f.top - 8 || p.dy > f.top + f.height + 8) continue;
-    final tp = piecePainter(style, b, f.start, f.end, width: columnWidth);
-    final shift = hasIndent(b, f.start) ? 1 : 0;
-    final inset = fragmentInset(style, b);
-    final pos = tp.getPositionForOffset(
-      Offset((p.dx - inset).clamp(0, columnWidth), (p.dy - f.top).clamp(0, f.height)),
-    );
-    tp.dispose();
-    final off = (f.start + pos.offset - shift).clamp(f.start, f.end);
-    return (block: f.block, offset: off);
+    final dy = p.dy < f.top
+        ? f.top - p.dy
+        : (p.dy > f.top + f.height ? p.dy - (f.top + f.height) : 0.0);
+    if (dy < bestVerticalDistance) {
+      bestVerticalDistance = dy;
+      best = f;
+    }
+    if (dy == 0.0) break;
   }
-  return null;
+  if (best == null) return null;
+  final b = translatedBlocks[best.block] ?? book.blocks[best.block];
+  final tp = piecePainter(style, b, best.start, best.end, width: columnWidth);
+  final shift = hasIndent(b, best.start) ? 1 : 0;
+  final inset = fragmentInset(style, b);
+  final pos = tp.getPositionForOffset(
+    Offset((p.dx - inset).clamp(0, columnWidth), (p.dy - best.top).clamp(0, best.height)),
+  );
+  tp.dispose();
+  final off = (best.start + pos.offset - shift).clamp(best.start, best.end);
+  return (block: best.block, offset: off);
 }

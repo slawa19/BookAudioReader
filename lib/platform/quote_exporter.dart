@@ -40,6 +40,20 @@ class AndroidQuoteExporter {
     return path;
   }
 
+  Future<String> exportPng({
+    required List<int> cardPngBytes,
+    required String outputName,
+  }) async {
+    final path = await _channel.invokeMethod<String>('exportPng', {
+      'cardPngBytes': Uint8List.fromList(cardPngBytes),
+      'outputName': outputName,
+    });
+    if (path == null || path.isEmpty) {
+      throw PlatformException(code: 'quote_png_failed', message: 'Empty output path');
+    }
+    return path;
+  }
+
   Future<void> shareFile({
     required String path,
     required String mimeType,

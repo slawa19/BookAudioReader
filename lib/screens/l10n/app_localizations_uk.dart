@@ -673,6 +673,9 @@ class AppLocalizationsUk extends AppLocalizations {
   String get audioQuote => 'Аудіоцитата';
 
   @override
+  String get quoteReaderShort => 'Цитата';
+
+  @override
   String get quoteBuilderTitle => 'Конструктор цитати';
 
   @override
@@ -685,7 +688,10 @@ class AppLocalizationsUk extends AppLocalizations {
   String get quoteThemePaper => 'Папір';
 
   @override
-  String get quoteThemeIndigo => 'Нічний індиго';
+  String get quoteThemeSepia => 'Сепія';
+
+  @override
+  String get quoteThemeDark => 'Темна';
 
   @override
   String get quoteFormatVertical => '9:16 Історія';
@@ -703,19 +709,126 @@ class AppLocalizationsUk extends AppLocalizations {
   String get quoteExportVoice => 'Голосове для Telegram';
 
   @override
+  String get quoteExportImage => 'Зображення PNG';
+
+  @override
   String get quoteExportMarkdown => 'Копіювати Markdown';
+
+  @override
+  String get quoteExportVideoSub => 'Картка з голосом читця';
+
+  @override
+  String get quoteExportVoiceSub => 'Лише звук · для Telegram';
+
+  @override
+  String get quoteExportImageSub => 'Без озвучення · миттєво';
+
+  @override
+  String get quoteExportMarkdownSub => 'З автором і розділом';
 
   @override
   String get quoteCopied => 'Цитату скопійовано в Markdown';
 
   @override
-  String get quoteTrimStart => 'Початок';
+  String get quoteFragmentButton => 'Фрагмент';
 
   @override
-  String get quoteTrimEnd => 'Кінець';
+  String get quoteStyleButton => 'Шрифт';
+
+  @override
+  String get quoteShareButton => 'Поділитися';
+
+  @override
+  String get quoteFragmentTitle => 'Вибрати фрагмент';
+
+  @override
+  String get quoteFragmentHint =>
+      'Торкніться слова, щоб посунути найближчу межу, або потягніть краплі.';
+
+  @override
+  String get quoteDone => 'Готово';
+
+  @override
+  String get quoteLoadEarlierParagraph => 'Показати абзац вище';
+
+  @override
+  String get quoteLoadLaterParagraph => 'Показати абзац нижче';
+
+  @override
+  String get quoteFontSizeLabel => 'Розмір шрифту';
+
+  @override
+  String quoteFontSizeAuto(String size) {
+    return 'Авто ($size)';
+  }
+
+  @override
+  String quoteFontSizeValue(int size) {
+    return '$size пт';
+  }
+
+  @override
+  String get quoteFontSizeMaxHint => 'макс.';
+
+  @override
+  String get quoteResetAuto => 'Авто';
+
+  @override
+  String get quoteThemeLabel => 'Вигляд картки';
+
+  @override
+  String get quoteAspectLabel => 'Пропорції';
+
+  @override
+  String get quoteAspectAuto => 'Авто';
 
   @override
   String get quoteBilingualToggle => 'Двомовна цитата';
+
+  @override
+  String get quoteBilingualHint => 'Показувати оригінал над перекладом';
+
+  @override
+  String quoteOverflowBadge(int count) {
+    return 'Не вмістилося ~$count';
+  }
+
+  @override
+  String get quoteOverflowBanner =>
+      'У цьому форматі текст не вміщається повністю';
+
+  @override
+  String get quoteSwitchVertical => 'Перемкнути на 9:16';
+
+  @override
+  String get quoteTrimFragmentAction => 'Скоротити';
+
+  @override
+  String get quoteOverflowExportHint =>
+      'Картка переповнена — зменште шрифт, виберіть 9:16 або надішліть звук / текст.';
+
+  @override
+  String get quotePreviewPrepare => 'Послухати (створить озвучку)';
+
+  @override
+  String get quotePreviewCached => 'Послухати (з кешу)';
+
+  @override
+  String get quotePreviewPreparing => 'Готуємо озвучку…';
+
+  @override
+  String quotePreviewPlaying(String elapsed, String total) {
+    return 'Пауза · $elapsed / $total';
+  }
+
+  @override
+  String get quoteShareConfirmAudio => 'Створити та поділитися';
+
+  @override
+  String get quoteShareConfirmReady => 'Поділитися';
+
+  @override
+  String get quoteShareConfirmImage => 'Поділитися PNG';
 
   @override
   String quoteCharCount(int count) {

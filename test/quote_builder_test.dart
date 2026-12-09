@@ -22,6 +22,7 @@ import 'package:audiobook_reader/tts/voices.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'gesture_support.dart';
 import 'support/flows.dart';
 import 'support/harness.dart';
 
@@ -90,6 +91,20 @@ void main() {
       expect(clamped.wasClamped, isTrue);
       expect(clamped.displayText.length, lessThanOrEqualTo(maxQuoteChars));
       expect(clamped.clampedSpan.endOffset, lessThanOrEqualTo(maxQuoteChars));
+
+      // Whitespace-only slice returns normalized non-inverted clampedSpan.
+      final wsBook = Book(
+        id: 'ws',
+        title: 'T',
+        author: 'A',
+        language: 'en',
+        chapters: const [Chapter(title: 'C', level: 1, firstBlock: 0, blockCount: 1)],
+        blocks: const [Block(index: 0, kind: BlockKind.paragraph, text: '     ')],
+        notes: const {},
+      );
+      final emptySlice = extractQuoteText(wsBook, const QuoteSpan(startBlock: 0, startOffset: 2, endBlock: 0, endOffset: 5));
+      expect(emptySlice.displayText, isEmpty);
+      expect(emptySlice.clampedSpan.endOffset, greaterThanOrEqualTo(emptySlice.clampedSpan.startOffset));
     });
 
     test('pairBilingualQuote aligns matching sentences and falls back to full block on mismatch', () {
@@ -127,6 +142,34 @@ void main() {
       expect(md, contains('> Time waits for no one.'));
       expect(md, contains('> *Время никого не ждёт.*'));
       expect(md, contains('— *A. Author*, **Novel**, (Chapter 3)'));
+    });
+
+    test('sentenceRangeAt, wordRangeAt, and snapWordOffset handle sentences, whitespace gaps, and bounds cleanly', () {
+      const text = 'First quiet line. Second longer line here! Third line?';
+      // Offset inside second sentence returns only second sentence.
+      final s2 = sentenceRangeAt(text, 25);
+      expect(text.substring(s2.start, s2.end), 'Second longer line here!');
+
+      // Whitespace between sentences snaps cleanly rather than returning empty.
+      final gap = sentenceRangeAt(text, 17);
+      expect(text.substring(gap.start, gap.end), isNotEmpty);
+
+      // Word extraction & snapping at start vs end boundaries.
+      final w = wordRangeAt(text, 27); // inside 'longer'
+      expect(text.substring(w.start, w.end), 'longer');
+      expect(snapWordOffset(text, 27, isStart: true), 25);
+      expect(snapWordOffset(text, 27, isStart: false), 31);
+
+      // Punctuationless single long block clamps cleanly at maxChars and windows around offset on page 2.
+      final noPunct = 'word ' * 300;
+      final clamped = sentenceRangeAt(noPunct, 10, maxChars: 100);
+      expect(clamped.end - clamped.start, lessThanOrEqualTo(100));
+      expect(clamped.end, greaterThan(clamped.start));
+
+      final page2 = sentenceRangeAt(noPunct, 1250, maxChars: 1000);
+      expect(page2.start, greaterThan(0));
+      expect(page2.end, greaterThanOrEqualTo(1250));
+      expect(page2.end - page2.start, lessThanOrEqualTo(1000));
     });
   });
 
@@ -214,12 +257,12 @@ void main() {
     });
   });
 
-  group('Stage 3 widget integration (320dp + 1.5x font scale)', () {
-    testWidgets('Reader long-press shows Audio quote & handles, QuoteBuilder exports MP4, Ogg, and Markdown with watermark', (tester) async {
+  group('Stage 3 & Quote UX 2.0 widget integration (320dp + 1.5x font scale)', () {
+    testWidgets('Reader long-press selects a sentence, drags teardrop handle without turning page, and preserves selection on round-trip', (tester) async {
       final p = await pumpPrototype(tester, size: phone320, textScale: 1.5, locale: 'en');
       await openKapitanskaya(tester, p, at: const ReadingPosition(0, 0));
 
-      // Long press on visible paragraph to trigger custom selection handles + pill.
+      // Long press on visible paragraph to trigger sentence selection + handles + primary/secondary pills.
       await tester.longPressAt(const Offset(160, 260));
       await tester.pump(const Duration(milliseconds: 400));
       await settle(tester);
@@ -229,43 +272,102 @@ void main() {
       expect(find.byKey(const Key('quote-handle-start')), findsOneWidget);
       expect(find.byKey(const Key('quote-handle-end')), findsOneWidget);
 
-      // Open QuoteBuilderScreen.
+      final st = reader(tester);
+      final pageBefore = st.page;
+      final selBefore = st.quoteSelection;
+      expect(selBefore, isNotNull);
+
+      // Drag the end handle rightward/downward — page must NOT turn and selection bounds move cleanly.
+      final endCenter = tester.getCenter(find.byKey(const Key('quote-handle-end')));
+      final finger = await Finger.down(tester, endCenter);
+      await finger.move(const Offset(48, 22), ms: 180);
+      await finger.up();
+      await settle(tester);
+      expect(st.page, pageBefore);
+      expect(st.quoteSelection, isNot(equals(selBefore)));
+
+      // Open QuoteBuilderScreen -> calm 4-element layout (no RangeSlider), return via Back -> selection preserved!
       await tester.tap(find.byKey(const Key('audio-quote-btn')));
       await tester.pump(const Duration(milliseconds: 400));
       await settle(tester);
 
       expect(find.byKey(const Key('quote-watermark')), findsOneWidget);
       expect(find.text('Created with Book AudioReader'), findsOneWidget);
+      expect(find.byType(RangeSlider), findsNothing);
+      expect(find.byKey(const Key('quote-open-fragment')), findsOneWidget);
+      expect(find.byKey(const Key('quote-open-style')), findsOneWidget);
+      expect(find.byKey(const Key('quote-open-share')), findsOneWidget);
 
-      // Switch theme & aspect ratio, copy Markdown, export Ogg & MP4 cleanly.
-      final indigoChip = find.byKey(const Key('quote-theme-indigo'));
-      await tester.ensureVisible(indigoChip);
+      // Navigate back -> selection remains active with both handles visible!
+      await tester.tap(find.byTooltip('Back'));
+      await tester.pump(const Duration(milliseconds: 400));
       await settle(tester);
-      await tester.tap(indigoChip);
-      final aspectChip = find.byKey(const Key('quote-aspect-1x1'));
-      await tester.ensureVisible(aspectChip);
-      await settle(tester);
-      await tester.tap(aspectChip);
-      await settle(tester);
+      expect(find.byKey(const Key('quote-handle-start')), findsOneWidget);
+      expect(find.byKey(const Key('quote-handle-end')), findsOneWidget);
+      expect(find.byKey(const Key('audio-quote-btn')), findsOneWidget);
 
-      final mdBtn = find.byKey(const Key('quote-export-md'));
-      await tester.ensureVisible(mdBtn);
-      await settle(tester);
-      await tester.tap(mdBtn);
-      await settle(tester);
-
-      final oggBtn = find.byKey(const Key('quote-export-ogg'));
-      await tester.ensureVisible(oggBtn);
-      await settle(tester);
-      await tester.tap(oggBtn);
+      // Re-open QuoteBuilder -> test Aa Font sheet, Share PNG/MD/OGG/MP4 & audio preview.
+      await tester.tap(find.byKey(const Key('audio-quote-btn')));
       await tester.pump(const Duration(milliseconds: 400));
       await settle(tester);
 
-      final mp4Btn = find.byKey(const Key('quote-export-mp4'));
-      await tester.ensureVisible(mp4Btn);
+      await tester.tap(find.byKey(const Key('quote-open-style')));
+      await tester.pump(const Duration(milliseconds: 400));
       await settle(tester);
-      await tester.tap(mp4Btn);
-      await tester.pump();
+
+      await tester.tap(find.byKey(const Key('quote-theme-dark')));
+      await tester.tap(find.byKey(const Key('quote-aspect-1x1')));
+      await settle(tester);
+      final slider = tester.widget<Slider>(find.byKey(const Key('quote-font-slider')));
+      if (slider.max > slider.min && slider.onChanged != null) {
+        slider.onChanged!(slider.min);
+        await settle(tester);
+      }
+
+      // Close Aa Font sheet by tapping scrim at top of card.
+      await tester.tapAt(const Offset(160, 80));
+      await tester.pump(const Duration(milliseconds: 400));
+      await settle(tester);
+
+      // Open Share sheet -> copy Markdown, export PNG (0 audio calls!), OGG, MP4.
+      Future<void> openShareAndSelect(String formatKey) async {
+        await tester.tap(find.byKey(const Key('quote-open-share')));
+        await tester.pump(const Duration(milliseconds: 400));
+        await settle(tester);
+        await tester.tap(find.byKey(Key(formatKey)));
+        await settle(tester);
+      }
+
+      await openShareAndSelect('quote-format-md');
+      await tester.tap(find.byKey(const Key('quote-share-confirm')));
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+      await settle(tester);
+      expect(find.text('Markdown quote copied'), findsOneWidget);
+
+      await openShareAndSelect('quote-format-png');
+      // Audio preview box must be hidden for free PNG export.
+      expect(find.byKey(const Key('quote-audio-preview')), findsNothing);
+      await tester.tap(find.byKey(const Key('quote-share-confirm')));
+      await tester.runAsync(() async {
+        for (var i = 0; i < 20 && p.quoteExporter.pngCalls.isEmpty; i++) {
+          await Future.delayed(const Duration(milliseconds: 50));
+        }
+      });
+      await settle(tester);
+
+      await openShareAndSelect('quote-format-ogg');
+      expect(find.byKey(const Key('quote-audio-preview')), findsOneWidget);
+      await tester.tap(find.byKey(const Key('quote-share-confirm')));
+      await tester.runAsync(() async {
+        for (var i = 0; i < 20 && p.quoteExporter.oggCalls.isEmpty; i++) {
+          await Future.delayed(const Duration(milliseconds: 50));
+        }
+      });
+      await settle(tester);
+
+      await openShareAndSelect('quote-format-mp4');
+      await tester.tap(find.byKey(const Key('quote-share-confirm')));
       await tester.runAsync(() async {
         for (var i = 0; i < 20 && p.quoteExporter.mp4Calls.isEmpty; i++) {
           await Future.delayed(const Duration(milliseconds: 50));
@@ -273,15 +375,17 @@ void main() {
       });
       await settle(tester);
 
+      expect(p.quoteExporter.pngCalls.length, 1);
       expect(p.quoteExporter.oggCalls.length, 1);
       expect(p.quoteExporter.mp4Calls.length, 1);
       expect(p.quoteExporter.mp4Calls.single.width, 1080);
       expect(p.quoteExporter.mp4Calls.single.height, 1080);
-      expect(p.quoteExporter.sharedFiles.length, 2);
+      expect(p.quoteExporter.sharedFiles.length, 3);
+      expect(p.quoteExporter.sharedFiles.first.mimeType, 'image/png');
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('QuoteBuilder honors custom selection offsets in Original mode and blocks Translation export while translation loads', (tester) async {
+    testWidgets('QuoteBuilder honors custom selection, Fragment Picker word tap, Translation load gate, and audio preview', (tester) async {
       final p = await pumpPrototype(tester, size: phone412, textScale: 1.0, locale: 'en');
       final trEngine = FakeTranslationEngine(manual: true);
       final translator = TranslationCoordinator(engine: trEngine, store: MemoryTranslationStore());
@@ -310,9 +414,10 @@ void main() {
         title: 'Title',
         author: 'Author',
         language: 'en',
-        chapters: const [Chapter(title: 'Ch 1', level: 1, firstBlock: 0, blockCount: 1)],
+        chapters: const [Chapter(title: 'Ch 1', level: 1, firstBlock: 0, blockCount: 2)],
         blocks: const [
           Block(index: 0, kind: BlockKind.paragraph, text: 'Alpha beta first sentence. Second sentence ignored.'),
+          Block(index: 1, kind: BlockKind.paragraph, text: 'Another following paragraph for context.'),
         ],
         notes: const {},
       );
@@ -333,30 +438,148 @@ void main() {
       );
       await settle(tester);
 
-      // Export Ogg in Original mode -> must pass exact custom trimmed substring ('first sentence.'), NOT full paragraph.
-      final oggBtn = find.byKey(const Key('quote-export-ogg'));
-      await tester.ensureVisible(oggBtn);
-      await settle(tester);
-      await tester.tap(oggBtn);
+      // 1. Open Fragment Picker first -> smart tap on earlier word ('Alpha') expands start backward, then Done.
+      await tester.tap(find.byKey(const Key('quote-open-fragment')));
       await tester.pump(const Duration(milliseconds: 400));
       await settle(tester);
-      expect(recorder.resolvedTexts.single, 'first sentence.');
 
-      // Switch audio source to Translation -> export buttons disabled while translation is pending!
-      final trChip = find.byKey(const Key('quote-audio-translation'));
-      await tester.ensureVisible(trChip);
+      final countBefore = tester.widget<Text>(find.byKey(const Key('quote-char-count'))).data;
+      expect(countBefore, '15 / 1000 chars');
+      expect(find.byKey(const Key('fragment-handle-start')), findsOneWidget);
+      expect(find.byKey(const Key('fragment-handle-end')), findsOneWidget);
+
+      final startHandleBox = tester.getRect(find.byKey(const Key('fragment-handle-start')));
+      await tester.tapAt(Offset(32, startHandleBox.top - 10));
       await settle(tester);
-      await tester.tap(trChip);
+      final countAfter = tester.widget<Text>(find.byKey(const Key('quote-char-count'))).data;
+      expect(countAfter, isNot(equals(countBefore)));
+
+      await tester.tap(find.byKey(const Key('quote-fragment-done')));
+      await tester.pump(const Duration(milliseconds: 400));
+      await settle(tester);
+
+      // 2. Open Share -> select OGG -> preview audio passes expanded custom span ('Alpha beta first sentence.').
+      await tester.tap(find.byKey(const Key('quote-open-share')));
+      await tester.pump(const Duration(milliseconds: 400));
+      await settle(tester);
+
+      await tester.tap(find.byKey(const Key('quote-format-ogg')));
+      await settle(tester);
+
+      await tester.tap(find.byKey(const Key('quote-audio-preview')));
+      await tester.pump(const Duration(milliseconds: 350));
+      await settle(tester);
+      expect(recorder.resolvedTexts.single, 'Alpha beta first sentence.');
+      // Stop preview cleanly so no pending simulation timer remains open.
+      await tester.tap(find.byKey(const Key('quote-audio-preview')));
+      await settle(tester);
+
+      // 3. Switch audio source to Translation -> Confirm CTA blocked while translation loads!
+      await tester.tap(find.byKey(const Key('quote-audio-translation')));
       await tester.pump();
+      expect(tester.widget<FilledButton>(find.byKey(const Key('quote-share-confirm'))).onPressed, isNull);
 
-      expect(tester.widget<FilledButton>(find.byKey(const Key('quote-export-mp4'))).onPressed, isNull);
-      expect(tester.widget<FilledButton>(oggBtn).onPressed, isNull);
-
-      // Complete pending translation -> export re-enables with translated speech text.
+      // Complete pending translation -> Confirm re-enables!
       expect(trEngine.calls.length, 1);
       trEngine.calls.single.release();
       await settle(tester);
-      expect(tester.widget<FilledButton>(oggBtn).onPressed, isNotNull);
+      expect(tester.widget<FilledButton>(find.byKey(const Key('quote-share-confirm'))).onPressed, isNotNull);
+
+      // Switching back to Original preserves our earlier Fragment Picker edit ('Alpha beta first sentence.').
+      await tester.tap(find.byKey(const Key('quote-audio-original')));
+      await settle(tester);
+      await tester.tap(find.byKey(const Key('quote-audio-preview')));
+      await tester.pump(const Duration(milliseconds: 350));
+      await settle(tester);
+      expect(recorder.resolvedTexts.last, 'Alpha beta first sentence.');
+      await tester.tap(find.byKey(const Key('quote-audio-preview')));
+      await settle(tester);
+
+      // Close Share sheet -> enable Bilingual -> verify Fragment Picker renders both language chips cleanly.
+      await tester.tapAt(const Offset(200, 60));
+      await tester.pump(const Duration(milliseconds: 400));
+      await settle(tester);
+
+      await tester.tap(find.byKey(const Key('quote-open-style')));
+      await tester.pump(const Duration(milliseconds: 400));
+      await settle(tester);
+      await tester.tap(find.byKey(const Key('quote-bilingual-switch')));
+      await settle(tester);
+      await tester.tapAt(const Offset(200, 60));
+      await tester.pump(const Duration(milliseconds: 400));
+      await settle(tester);
+
+      await tester.tap(find.byKey(const Key('quote-open-fragment')));
+      await tester.pump(const Duration(milliseconds: 400));
+      await settle(tester);
+      expect(find.byKey(const Key('fragment-lang-translation')), findsOneWidget);
+      expect(find.byKey(const Key('fragment-lang-original')), findsOneWidget);
+      await tester.tap(find.byKey(const Key('fragment-lang-original')));
+      await settle(tester);
+      await tester.tap(find.byKey(const Key('quote-fragment-done')));
+      await tester.pump(const Duration(milliseconds: 400));
+      await settle(tester);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('Overflow in 1:1 blocks MP4 & PNG exports while keeping OGG & Markdown enabled', (tester) async {
+      final p = await pumpPrototype(tester, size: phone412, textScale: 1.0, locale: 'en');
+      final longSentence = '${'A long memorable clause ' * 35}ending here.';
+      final longText = longSentence.substring(0, 820);
+      final book = Book(
+        id: 'kapitanskaya',
+        title: 'Very Long Novel Title',
+        author: 'Some Author',
+        language: 'en',
+        chapters: const [Chapter(title: 'Ch 1', level: 1, firstBlock: 0, blockCount: 1)],
+        blocks: [Block(index: 0, kind: BlockKind.paragraph, text: longText)],
+        notes: const {},
+      );
+      p.services.library.setBookViewMode(book.id, ViewMode.original);
+      p.services.library.setBookNarrationSource(book.id, NarrationSource.original);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          locale: const Locale('en'),
+          home: QuoteBuilderScreen(
+            services: p.services,
+            book: book,
+            initialSpan: QuoteSpan(startBlock: 0, startOffset: 0, endBlock: 0, endOffset: longText.length),
+          ),
+        ),
+      );
+      await settle(tester);
+
+      // Force 1:1 Square where 820 chars overflows even at 12 pt -> calm overflow banner appears!
+      await tester.tap(find.byKey(const Key('quote-open-style')));
+      await tester.pump(const Duration(milliseconds: 400));
+      await settle(tester);
+      await tester.tap(find.byKey(const Key('quote-aspect-1x1')));
+      await settle(tester);
+      await tester.tapAt(const Offset(200, 80));
+      await tester.pump(const Duration(milliseconds: 400));
+      await settle(tester);
+
+      expect(find.byKey(const Key('quote-overflow-fix')), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('quote-open-share')));
+      await tester.pump(const Duration(milliseconds: 400));
+      await settle(tester);
+
+      // MP4 and PNG disabled when overflowing, OGG and Markdown stay enabled.
+      expect(tester.widget<FilledButton>(find.byKey(const Key('quote-share-confirm'))).onPressed, isNull);
+      await tester.tap(find.byKey(const Key('quote-format-png')));
+      await settle(tester);
+      expect(tester.widget<FilledButton>(find.byKey(const Key('quote-share-confirm'))).onPressed, isNull);
+      await tester.tap(find.byKey(const Key('quote-format-ogg')));
+      await settle(tester);
+      expect(tester.widget<FilledButton>(find.byKey(const Key('quote-share-confirm'))).onPressed, isNotNull);
+      await tester.tap(find.byKey(const Key('quote-format-md')));
+      await settle(tester);
+      expect(tester.widget<FilledButton>(find.byKey(const Key('quote-share-confirm'))).onPressed, isNotNull);
+      expect(tester.takeException(), isNull);
     });
   });
 }

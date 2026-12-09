@@ -35,6 +35,7 @@ class AppServices {
     this.recap,
     this.quoteAudio,
     this.quoteExporter,
+    this.quotePreviewPlayer,
     this.translationLanguage,
   });
 
@@ -50,6 +51,7 @@ class AppServices {
   final RecapCoordinator? recap;
   final QuoteAudioResolver? quoteAudio;
   final QuoteExporter? quoteExporter;
+  final QuotePreviewPlayer? quotePreviewPlayer;
   final String Function()? translationLanguage;
 
   String effectiveTranslationLanguage(String interfaceLanguageCode) =>

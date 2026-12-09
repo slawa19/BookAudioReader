@@ -515,21 +515,86 @@
   "langIt": "Italiano",
   "langPt": "Português",
   "audioQuote": "Аудиоцитата",
+  "quoteReaderShort": "Цитата",
   "quoteBuilderTitle": "Конструктор цитаты",
   "quoteWatermark": "Создано с помощью Book AudioReader",
   "quoteThemeCover": "Обложка",
   "quoteThemePaper": "Бумага",
-  "quoteThemeIndigo": "Ночь",
+  "quoteThemeSepia": "Сепия",
+  "quoteThemeDark": "Тёмная",
   "quoteFormatVertical": "9:16 Сторис",
   "quoteFormatPortrait": "4:5 Пост",
   "quoteFormatSquare": "1:1 Квадрат",
   "quoteExportVideo": "Видео MP4",
   "quoteExportVoice": "Войс для Telegram",
+  "quoteExportImage": "Картинка PNG",
   "quoteExportMarkdown": "Скопировать Markdown",
+  "quoteExportVideoSub": "Карточка с голосом чтеца",
+  "quoteExportVoiceSub": "Только звук · для Telegram",
+  "quoteExportImageSub": "Без озвучки · мгновенно",
+  "quoteExportMarkdownSub": "С автором и главой",
   "quoteCopied": "Цитата скопирована в Markdown",
-  "quoteTrimStart": "Начало",
-  "quoteTrimEnd": "Конец",
+  "quoteFragmentButton": "Фрагмент",
+  "quoteStyleButton": "Шрифт",
+  "quoteShareButton": "Поделиться",
+  "quoteFragmentTitle": "Выбрать фрагмент",
+  "quoteFragmentHint": "Нажмите на слово, чтобы сдвинуть ближайшую границу, или потяните капли.",
+  "quoteDone": "Готово",
+  "quoteLoadEarlierParagraph": "Показать абзац выше",
+  "quoteLoadLaterParagraph": "Показать абзац ниже",
+  "quoteFontSizeLabel": "Размер шрифта",
+  "quoteFontSizeAuto": "Авто ({size})",
+  "@quoteFontSizeAuto": {
+    "placeholders": {
+      "size": {
+        "type": "String"
+      }
+    }
+  },
+  "quoteFontSizeValue": "{size} пт",
+  "@quoteFontSizeValue": {
+    "placeholders": {
+      "size": {
+        "type": "int"
+      }
+    }
+  },
+  "quoteFontSizeMaxHint": "макс.",
+  "quoteResetAuto": "Авто",
+  "quoteThemeLabel": "Вид карточки",
+  "quoteAspectLabel": "Пропорции",
+  "quoteAspectAuto": "Авто",
   "quoteBilingualToggle": "Двуязычная цитата",
+  "quoteBilingualHint": "Показывать оригинал над переводом",
+  "quoteOverflowBadge": "Не поместилось ~{count}",
+  "@quoteOverflowBadge": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "quoteOverflowBanner": "В этом формате текст не помещается целиком",
+  "quoteSwitchVertical": "Переключить на 9:16",
+  "quoteTrimFragmentAction": "Сократить",
+  "quoteOverflowExportHint": "Карточка переполнена — уменьшите шрифт, выберите 9:16 или отправьте звук / текст.",
+  "quotePreviewPrepare": "Послушать (создаст озвучку)",
+  "quotePreviewCached": "Послушать (из кэша)",
+  "quotePreviewPreparing": "Готовим озвучку…",
+  "quotePreviewPlaying": "Пауза · {elapsed} / {total}",
+  "@quotePreviewPlaying": {
+    "placeholders": {
+      "elapsed": {
+        "type": "String"
+      },
+      "total": {
+        "type": "String"
+      }
+    }
+  },
+  "quoteShareConfirmAudio": "Создать и поделиться",
+  "quoteShareConfirmReady": "Поделиться",
+  "quoteShareConfirmImage": "Поделиться PNG",
   "quoteCharCount": "{count} / 1000 симв.",
   "@quoteCharCount": {
     "placeholders": {

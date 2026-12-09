@@ -78,6 +78,8 @@ class NativeApplication extends AppAssembly {
   late final ScreenAwakePort _screenAwake;
   late final NotificationPrompt _notificationPrompt;
   late final PlayerPort player, samplePlayer;
+  late final PlayerPort _quotePreviewPort;
+  late final _PlayerQuotePreview _quotePreview;
   late final NarrationMediaHandler media;
   NarrationAudioFocus? _focus;
   http.Client? _transport;
@@ -212,6 +214,13 @@ class NativeApplication extends AppAssembly {
     this.player = player ?? JustAudioPlayer(beforePlay: () async => await _focus?.activateNarration() ?? false);
     this.samplePlayer =
         samplePlayer ?? JustAudioPlayer(beforePlay: () async => await _focus?.activateSample() ?? false);
+    final previewPort = JustAudioPlayer(beforePlay: () async => await _focus?.activateSample() ?? false);
+    _quotePreviewPort = previewPort;
+    final quotePreview = _PlayerQuotePreview(
+      previewPort,
+      onStopped: () => _focus?.releaseSampleIfIdle(),
+    );
+    _quotePreview = quotePreview;
     final sampler = FileVoiceSampler(queue: queue, player: this.samplePlayer);
     final narration = FileNarrationController(
       library: library,
@@ -256,6 +265,7 @@ class NativeApplication extends AppAssembly {
       translator: translator,
       recap: recap,
       quoteAudio: quoteAudio,
+      quotePreviewPlayer: quotePreview,
       quoteExporter: DelegatingQuoteExporter(
         onExportMp4: ({
           required List<int> cardPngBytes,
@@ -284,6 +294,8 @@ class NativeApplication extends AppAssembly {
         },
         onExportOggOpus: ({required String audioPath, required String outputName}) =>
             AndroidQuoteExporter().exportOggOpus(audioPath: audioPath, outputName: outputName),
+        onExportPng: ({required List<int> cardPngBytes, required String outputName}) =>
+            AndroidQuoteExporter().exportPng(cardPngBytes: cardPngBytes, outputName: outputName),
         onShareFile: ({required String path, required String mimeType, String subject = ''}) =>
             AndroidQuoteExporter().shareFile(path: path, mimeType: mimeType, subject: subject),
         onShareText: ({required String text, String subject = ''}) =>
@@ -354,6 +366,8 @@ class NativeApplication extends AppAssembly {
       sampler: services.sampler,
       session: SystemAudioFocusSession(session),
       media: media,
+      onInterruptExternal: () => unawaited(_quotePreview.stop()),
+      isExternalPlaying: () => _quotePreview.isPlaying,
       failed: (error, stack) {
         services.narration.pause();
         library.recordFileFailure(_mediaStrings().channel, error);
@@ -384,7 +398,8 @@ class NativeApplication extends AppAssembly {
     queue.dispose();
     queue.invalidateAll();
     await queue.drain();
-    for (final p in [player, samplePlayer]) {
+    await _quotePreview.dispose();
+    for (final p in [player, samplePlayer, _quotePreviewPort]) {
       if (p is JustAudioPlayer) await p.dispose();
     }
     services.audio.dispose();
@@ -509,4 +524,61 @@ class NativeApplication extends AppAssembly {
       library.recordFileFailure('state.json / settings.json', error);
     }
   }
+}
+
+class _PlayerQuotePreview implements QuotePreviewPlayer {
+  _PlayerQuotePreview(this._player, {this.onStopped}) {
+    _sub = _player.events.listen((e) {
+      if (e.generation != _generation) return;
+      if (e.kind == PlayerEventKind.drained ||
+          e.kind == PlayerEventKind.interrupted ||
+          e.kind == PlayerEventKind.failed) {
+        _playing = false;
+        onStopped?.call();
+      }
+    });
+  }
+
+  final PlayerPort _player;
+  final VoidCallback? onStopped;
+  late final StreamSubscription<PlayerEvent> _sub;
+  int _generation = 0;
+  bool _playing = false;
+
+  bool get isPlaying => _playing;
+
+  @override
+  Stream<({bool playing, Duration position, Duration duration, bool failed})> get events =>
+      _player.events.where((e) => e.generation == _generation).map(
+        (e) => (
+          playing: e.kind == PlayerEventKind.started || e.kind == PlayerEventKind.progress,
+          position: _player.position,
+          duration: e.item?.duration ?? _player.current?.duration ?? Duration.zero,
+          failed: e.kind == PlayerEventKind.failed,
+        ),
+      );
+
+  @override
+  Future<Duration> playFile(String path, {Duration? fallbackDuration}) async {
+    final opGen = ++_generation;
+    final file = File(path);
+    final measured = await _player.duration(file);
+    if (opGen != _generation) return Duration.zero;
+    final total = measured > Duration.zero ? measured : (fallbackDuration ?? Duration.zero);
+    _playing = true;
+    _player.clear(opGen);
+    _player.append(PlayerItem(file: file, segment: 0, duration: total));
+    _player.play();
+    return total;
+  }
+
+  @override
+  Future<void> stop() async {
+    _generation++;
+    _playing = false;
+    _player.clear(_generation);
+    onStopped?.call();
+  }
+
+  Future<void> dispose() => _sub.cancel();
 }

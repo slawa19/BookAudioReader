@@ -669,6 +669,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get audioQuote => 'Audio quote';
 
   @override
+  String get quoteReaderShort => 'Quote';
+
+  @override
   String get quoteBuilderTitle => 'Quote studio';
 
   @override
@@ -681,7 +684,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String get quoteThemePaper => 'Paper';
 
   @override
-  String get quoteThemeIndigo => 'Night indigo';
+  String get quoteThemeSepia => 'Sepia';
+
+  @override
+  String get quoteThemeDark => 'Dark';
 
   @override
   String get quoteFormatVertical => '9:16 Story';
@@ -699,19 +705,126 @@ class AppLocalizationsEn extends AppLocalizations {
   String get quoteExportVoice => 'Telegram voice';
 
   @override
+  String get quoteExportImage => 'Image PNG';
+
+  @override
   String get quoteExportMarkdown => 'Copy Markdown';
+
+  @override
+  String get quoteExportVideoSub => 'Card with narrator voice';
+
+  @override
+  String get quoteExportVoiceSub => 'Audio only · Telegram';
+
+  @override
+  String get quoteExportImageSub => 'Instant image · no TTS';
+
+  @override
+  String get quoteExportMarkdownSub => 'With author and chapter';
 
   @override
   String get quoteCopied => 'Markdown quote copied';
 
   @override
-  String get quoteTrimStart => 'Start';
+  String get quoteFragmentButton => 'Fragment';
 
   @override
-  String get quoteTrimEnd => 'End';
+  String get quoteStyleButton => 'Font';
+
+  @override
+  String get quoteShareButton => 'Share';
+
+  @override
+  String get quoteFragmentTitle => 'Select fragment';
+
+  @override
+  String get quoteFragmentHint =>
+      'Tap a word to move the nearest edge, or drag the handles.';
+
+  @override
+  String get quoteDone => 'Done';
+
+  @override
+  String get quoteLoadEarlierParagraph => 'Show earlier paragraph';
+
+  @override
+  String get quoteLoadLaterParagraph => 'Show next paragraph';
+
+  @override
+  String get quoteFontSizeLabel => 'Font size';
+
+  @override
+  String quoteFontSizeAuto(String size) {
+    return 'Auto ($size)';
+  }
+
+  @override
+  String quoteFontSizeValue(int size) {
+    return '$size pt';
+  }
+
+  @override
+  String get quoteFontSizeMaxHint => 'max';
+
+  @override
+  String get quoteResetAuto => 'Auto';
+
+  @override
+  String get quoteThemeLabel => 'Card theme';
+
+  @override
+  String get quoteAspectLabel => 'Aspect ratio';
+
+  @override
+  String get quoteAspectAuto => 'Auto';
 
   @override
   String get quoteBilingualToggle => 'Bilingual quote';
+
+  @override
+  String get quoteBilingualHint => 'Show original above translation';
+
+  @override
+  String quoteOverflowBadge(int count) {
+    return '~$count clipped';
+  }
+
+  @override
+  String get quoteOverflowBanner =>
+      'Text does not fit completely in this ratio';
+
+  @override
+  String get quoteSwitchVertical => 'Switch to 9:16';
+
+  @override
+  String get quoteTrimFragmentAction => 'Trim';
+
+  @override
+  String get quoteOverflowExportHint =>
+      'Card overflows — reduce font size, pick 9:16, or share audio / Markdown.';
+
+  @override
+  String get quotePreviewPrepare => 'Listen (creates audio clip)';
+
+  @override
+  String get quotePreviewCached => 'Listen (cached)';
+
+  @override
+  String get quotePreviewPreparing => 'Preparing audio…';
+
+  @override
+  String quotePreviewPlaying(String elapsed, String total) {
+    return 'Pause · $elapsed / $total';
+  }
+
+  @override
+  String get quoteShareConfirmAudio => 'Create & share';
+
+  @override
+  String get quoteShareConfirmReady => 'Share';
+
+  @override
+  String get quoteShareConfirmImage => 'Share PNG';
 
   @override
   String quoteCharCount(int count) {

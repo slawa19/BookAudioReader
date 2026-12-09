@@ -911,6 +911,7 @@ class FileNarrationController extends NarrationController {
     queue.invalidateAll();
     sampler.clearCache();
     queue.audio.clearAll();
+    quoteAudio?.clearAllCache();
   }
 
   @override

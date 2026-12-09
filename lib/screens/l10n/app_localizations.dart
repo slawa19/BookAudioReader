@@ -1106,6 +1106,12 @@ abstract class AppLocalizations {
   /// **'Аудиоцитата'**
   String get audioQuote;
 
+  /// No description provided for @quoteReaderShort.
+  ///
+  /// In ru, this message translates to:
+  /// **'Цитата'**
+  String get quoteReaderShort;
+
   /// No description provided for @quoteBuilderTitle.
   ///
   /// In ru, this message translates to:
@@ -1130,11 +1136,17 @@ abstract class AppLocalizations {
   /// **'Бумага'**
   String get quoteThemePaper;
 
-  /// No description provided for @quoteThemeIndigo.
+  /// No description provided for @quoteThemeSepia.
   ///
   /// In ru, this message translates to:
-  /// **'Ночь'**
-  String get quoteThemeIndigo;
+  /// **'Сепия'**
+  String get quoteThemeSepia;
+
+  /// No description provided for @quoteThemeDark.
+  ///
+  /// In ru, this message translates to:
+  /// **'Тёмная'**
+  String get quoteThemeDark;
 
   /// No description provided for @quoteFormatVertical.
   ///
@@ -1166,11 +1178,41 @@ abstract class AppLocalizations {
   /// **'Войс для Telegram'**
   String get quoteExportVoice;
 
+  /// No description provided for @quoteExportImage.
+  ///
+  /// In ru, this message translates to:
+  /// **'Картинка PNG'**
+  String get quoteExportImage;
+
   /// No description provided for @quoteExportMarkdown.
   ///
   /// In ru, this message translates to:
   /// **'Скопировать Markdown'**
   String get quoteExportMarkdown;
+
+  /// No description provided for @quoteExportVideoSub.
+  ///
+  /// In ru, this message translates to:
+  /// **'Карточка с голосом чтеца'**
+  String get quoteExportVideoSub;
+
+  /// No description provided for @quoteExportVoiceSub.
+  ///
+  /// In ru, this message translates to:
+  /// **'Только звук · для Telegram'**
+  String get quoteExportVoiceSub;
+
+  /// No description provided for @quoteExportImageSub.
+  ///
+  /// In ru, this message translates to:
+  /// **'Без озвучки · мгновенно'**
+  String get quoteExportImageSub;
+
+  /// No description provided for @quoteExportMarkdownSub.
+  ///
+  /// In ru, this message translates to:
+  /// **'С автором и главой'**
+  String get quoteExportMarkdownSub;
 
   /// No description provided for @quoteCopied.
   ///
@@ -1178,23 +1220,185 @@ abstract class AppLocalizations {
   /// **'Цитата скопирована в Markdown'**
   String get quoteCopied;
 
-  /// No description provided for @quoteTrimStart.
+  /// No description provided for @quoteFragmentButton.
   ///
   /// In ru, this message translates to:
-  /// **'Начало'**
-  String get quoteTrimStart;
+  /// **'Фрагмент'**
+  String get quoteFragmentButton;
 
-  /// No description provided for @quoteTrimEnd.
+  /// No description provided for @quoteStyleButton.
   ///
   /// In ru, this message translates to:
-  /// **'Конец'**
-  String get quoteTrimEnd;
+  /// **'Шрифт'**
+  String get quoteStyleButton;
+
+  /// No description provided for @quoteShareButton.
+  ///
+  /// In ru, this message translates to:
+  /// **'Поделиться'**
+  String get quoteShareButton;
+
+  /// No description provided for @quoteFragmentTitle.
+  ///
+  /// In ru, this message translates to:
+  /// **'Выбрать фрагмент'**
+  String get quoteFragmentTitle;
+
+  /// No description provided for @quoteFragmentHint.
+  ///
+  /// In ru, this message translates to:
+  /// **'Нажмите на слово, чтобы сдвинуть ближайшую границу, или потяните капли.'**
+  String get quoteFragmentHint;
+
+  /// No description provided for @quoteDone.
+  ///
+  /// In ru, this message translates to:
+  /// **'Готово'**
+  String get quoteDone;
+
+  /// No description provided for @quoteLoadEarlierParagraph.
+  ///
+  /// In ru, this message translates to:
+  /// **'Показать абзац выше'**
+  String get quoteLoadEarlierParagraph;
+
+  /// No description provided for @quoteLoadLaterParagraph.
+  ///
+  /// In ru, this message translates to:
+  /// **'Показать абзац ниже'**
+  String get quoteLoadLaterParagraph;
+
+  /// No description provided for @quoteFontSizeLabel.
+  ///
+  /// In ru, this message translates to:
+  /// **'Размер шрифта'**
+  String get quoteFontSizeLabel;
+
+  /// No description provided for @quoteFontSizeAuto.
+  ///
+  /// In ru, this message translates to:
+  /// **'Авто ({size})'**
+  String quoteFontSizeAuto(String size);
+
+  /// No description provided for @quoteFontSizeValue.
+  ///
+  /// In ru, this message translates to:
+  /// **'{size} пт'**
+  String quoteFontSizeValue(int size);
+
+  /// No description provided for @quoteFontSizeMaxHint.
+  ///
+  /// In ru, this message translates to:
+  /// **'макс.'**
+  String get quoteFontSizeMaxHint;
+
+  /// No description provided for @quoteResetAuto.
+  ///
+  /// In ru, this message translates to:
+  /// **'Авто'**
+  String get quoteResetAuto;
+
+  /// No description provided for @quoteThemeLabel.
+  ///
+  /// In ru, this message translates to:
+  /// **'Вид карточки'**
+  String get quoteThemeLabel;
+
+  /// No description provided for @quoteAspectLabel.
+  ///
+  /// In ru, this message translates to:
+  /// **'Пропорции'**
+  String get quoteAspectLabel;
+
+  /// No description provided for @quoteAspectAuto.
+  ///
+  /// In ru, this message translates to:
+  /// **'Авто'**
+  String get quoteAspectAuto;
 
   /// No description provided for @quoteBilingualToggle.
   ///
   /// In ru, this message translates to:
   /// **'Двуязычная цитата'**
   String get quoteBilingualToggle;
+
+  /// No description provided for @quoteBilingualHint.
+  ///
+  /// In ru, this message translates to:
+  /// **'Показывать оригинал над переводом'**
+  String get quoteBilingualHint;
+
+  /// No description provided for @quoteOverflowBadge.
+  ///
+  /// In ru, this message translates to:
+  /// **'Не поместилось ~{count}'**
+  String quoteOverflowBadge(int count);
+
+  /// No description provided for @quoteOverflowBanner.
+  ///
+  /// In ru, this message translates to:
+  /// **'В этом формате текст не помещается целиком'**
+  String get quoteOverflowBanner;
+
+  /// No description provided for @quoteSwitchVertical.
+  ///
+  /// In ru, this message translates to:
+  /// **'Переключить на 9:16'**
+  String get quoteSwitchVertical;
+
+  /// No description provided for @quoteTrimFragmentAction.
+  ///
+  /// In ru, this message translates to:
+  /// **'Сократить'**
+  String get quoteTrimFragmentAction;
+
+  /// No description provided for @quoteOverflowExportHint.
+  ///
+  /// In ru, this message translates to:
+  /// **'Карточка переполнена — уменьшите шрифт, выберите 9:16 или отправьте звук / текст.'**
+  String get quoteOverflowExportHint;
+
+  /// No description provided for @quotePreviewPrepare.
+  ///
+  /// In ru, this message translates to:
+  /// **'Послушать (создаст озвучку)'**
+  String get quotePreviewPrepare;
+
+  /// No description provided for @quotePreviewCached.
+  ///
+  /// In ru, this message translates to:
+  /// **'Послушать (из кэша)'**
+  String get quotePreviewCached;
+
+  /// No description provided for @quotePreviewPreparing.
+  ///
+  /// In ru, this message translates to:
+  /// **'Готовим озвучку…'**
+  String get quotePreviewPreparing;
+
+  /// No description provided for @quotePreviewPlaying.
+  ///
+  /// In ru, this message translates to:
+  /// **'Пауза · {elapsed} / {total}'**
+  String quotePreviewPlaying(String elapsed, String total);
+
+  /// No description provided for @quoteShareConfirmAudio.
+  ///
+  /// In ru, this message translates to:
+  /// **'Создать и поделиться'**
+  String get quoteShareConfirmAudio;
+
+  /// No description provided for @quoteShareConfirmReady.
+  ///
+  /// In ru, this message translates to:
+  /// **'Поделиться'**
+  String get quoteShareConfirmReady;
+
+  /// No description provided for @quoteShareConfirmImage.
+  ///
+  /// In ru, this message translates to:
+  /// **'Поделиться PNG'**
+  String get quoteShareConfirmImage;
 
   /// No description provided for @quoteCharCount.
   ///

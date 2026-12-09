@@ -7,7 +7,9 @@ import '../book/speech_text.dart';
 
 const maxQuoteChars = 1000;
 
-enum QuoteTheme { cover, paper, indigo }
+enum QuoteTheme { paper, sepia, dark, cover }
+
+enum QuoteAspectChoice { auto, vertical9x16, portrait4x5, square1x1 }
 
 enum QuoteAspect {
   vertical9x16,
@@ -52,6 +54,17 @@ class QuoteSpan {
       endOffset: startOffset,
     );
   }
+
+  @override
+  bool operator ==(Object other) =>
+      other is QuoteSpan &&
+      other.startBlock == startBlock &&
+      other.startOffset == startOffset &&
+      other.endBlock == endBlock &&
+      other.endOffset == endOffset;
+
+  @override
+  int get hashCode => Object.hash(startBlock, startOffset, endBlock, endOffset);
 }
 
 class ExtractedQuote {
@@ -103,6 +116,7 @@ ExtractedQuote extractQuoteText(
   var clampedEndBlock = firstB;
   var clampedEndOffset = 0;
 
+  var actualStartBlock = firstB;
   var actualStartOffset = 0;
   for (var b = firstB; b <= lastB; b++) {
     final blk = blockAt(b);
@@ -111,6 +125,7 @@ ExtractedQuote extractQuoteText(
     var e = b == lastB ? _clampNoSurrogateSplit(blk.text, norm.endOffset, roundDown: true) : blk.text.length;
     if (e <= s) continue;
     if (displayParts.isEmpty) {
+      actualStartBlock = b;
       actualStartOffset = s;
     } else if (remaining <= 1) {
       wasClamped = true;
@@ -154,21 +169,25 @@ ExtractedQuote extractQuoteText(
     if (wasClamped || remaining <= 0) break;
   }
 
-  final activeFirst = blockAt(firstB);
-  final wholeSingle = !wasClamped &&
-      firstB == clampedEndBlock &&
+  final activeFirst = blockAt(actualStartBlock);
+  final clampedSpan = displayParts.isEmpty
+      ? QuoteSpan(startBlock: firstB, startOffset: 0, endBlock: firstB, endOffset: 0)
+      : QuoteSpan(
+          startBlock: actualStartBlock,
+          startOffset: actualStartOffset,
+          endBlock: clampedEndBlock,
+          endOffset: clampedEndOffset,
+        );
+  final wholeSingle = displayParts.isNotEmpty &&
+      !wasClamped &&
+      actualStartBlock == clampedEndBlock &&
       actualStartOffset == 0 &&
       clampedEndOffset == activeFirst.text.length;
 
   return ExtractedQuote(
     displayText: displayParts.join('\n'),
     speechText: speechParts.join(' ').replaceAll(RegExp(r'\s+'), ' ').trim(),
-    clampedSpan: QuoteSpan(
-      startBlock: firstB,
-      startOffset: actualStartOffset,
-      endBlock: clampedEndBlock,
-      endOffset: clampedEndOffset,
-    ),
+    clampedSpan: clampedSpan,
     isWholeSingleBlock: wholeSingle,
     wasClamped: wasClamped,
   );
@@ -225,6 +244,88 @@ List<({int start, int end})> _sentenceBounds(String text) {
     }
   }
   return (start: 0, end: secondaryBlockText.length, sentenceMatched: false);
+}
+
+/// Returns the sentence range `[start, end)` containing or nearest to [offset], clamped cleanly to [maxChars].
+({int start, int end}) sentenceRangeAt(String text, int offset, {int maxChars = maxQuoteChars}) {
+  if (text.trim().isEmpty || maxChars <= 0) return (start: 0, end: 0);
+  final off = _clampNoSurrogateSplit(text, offset, roundDown: true);
+  final bounds = _sentenceBounds(text);
+  int start;
+  int end;
+  if (bounds.isEmpty) {
+    start = 0;
+    end = text.length;
+  } else {
+    var picked = bounds.last;
+    var bestDist = 1 << 30;
+    for (final b in bounds) {
+      if (off >= b.start && off <= b.end) {
+        picked = b;
+        bestDist = 0;
+        break;
+      }
+      final dist = off < b.start ? b.start - off : off - b.end;
+      if (dist < bestDist) {
+        bestDist = dist;
+        picked = b;
+      }
+    }
+    start = picked.start;
+    end = picked.end;
+  }
+  if (end - start > maxChars) {
+    // When a single sentence exceeds maxChars (e.g. long punctuationless block on page 2), window around [off].
+    if (off >= start + maxChars) {
+      final shiftedStart = _clampNoSurrogateSplit(
+        text,
+        math.max(start, off - maxChars ~/ 2),
+        roundDown: false,
+      );
+      final wsStart = text.indexOf(RegExp(r'\S'), shiftedStart);
+      if (wsStart >= 0 && wsStart < end) start = wsStart;
+    }
+    var cut = _clampNoSurrogateSplit(text, math.min(end, start + maxChars), roundDown: true);
+    final slice = text.substring(start, cut);
+    final ws = slice.lastIndexOf(RegExp(r'\s'));
+    if (ws > slice.length ~/ 2) cut = start + ws;
+    end = _clampNoSurrogateSplit(text, cut, roundDown: true);
+    while (end > start && text[end - 1].trim().isEmpty) {
+      end--;
+    }
+  }
+  if (end <= start) {
+    end = _clampNoSurrogateSplit(text, math.min(text.length, start + maxChars), roundDown: true);
+  }
+  return (start: start, end: end);
+}
+
+/// Returns the non-whitespace token `[start, end)` at or nearest to [offset] inside [text].
+({int start, int end}) wordRangeAt(String text, int offset) {
+  if (text.trim().isEmpty) return (start: 0, end: 0);
+  final off = _clampNoSurrogateSplit(text, offset, roundDown: true);
+  final matches = RegExp(r'\S+').allMatches(text);
+  RegExpMatch? best;
+  var bestDist = 1 << 30;
+  for (final m in matches) {
+    if (off >= m.start && off <= m.end) {
+      return (start: m.start, end: m.end);
+    }
+    final dist = off < m.start ? m.start - off : off - m.end;
+    if (dist < bestDist) {
+      bestDist = dist;
+      best = m;
+    }
+  }
+  if (best == null) return (start: 0, end: 0);
+  return (start: best.start, end: best.end);
+}
+
+/// Snaps a dragged boundary [offset] cleanly to a word boundary ([isStart] -> start of word; otherwise end of word).
+int snapWordOffset(String text, int offset, {required bool isStart}) {
+  if (text.trim().isEmpty) return 0;
+  final range = wordRangeAt(text, offset);
+  return isStart ? range.start : range.end;
 }
 
 /// Clean Markdown blockquote for Obsidian / Notion / Telegram Saved Messages (FR-8).

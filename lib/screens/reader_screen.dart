@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../book/model.dart';
@@ -62,6 +63,9 @@ class ReaderScreenState extends State<ReaderScreen> {
   bool _following = true;
   int? _selectedBlock;
   PageTextSelection? _quoteSelection;
+  final GlobalKey _readerStackKey = GlobalKey();
+  bool? _draggingStartHandle;
+  ({String word, Offset pos})? _dragLoupe;
   double? _sliderDrag;
   NarrationState _lastState = NarrationState.idle;
   /// Translated blocks & speech texts loaded on demand.
@@ -133,6 +137,8 @@ class ReaderScreenState extends State<ReaderScreen> {
   PageStyle get pageStyle => _style;
   @visibleForTesting
   Size get columnSize => _column;
+  @visibleForTesting
+  PageTextSelection? get quoteSelection => _quoteSelection;
 
   bool get _mine => narration.bookId == book.id && narration.state != NarrationState.idle;
 
@@ -564,7 +570,10 @@ class ReaderScreenState extends State<ReaderScreen> {
     if (direction != 0) {
       setState(() {
         _selectedBlock = null;
+        _quoteSelection = null;
         _selectedAt = null;
+        _draggingStartHandle = null;
+        _dragLoupe = null;
         _waitOnLayout(place, user: user, backwards: direction < 0);
       });
       return;
@@ -572,7 +581,10 @@ class ReaderScreenState extends State<ReaderScreen> {
     setState(() {
       _cancelPageRequest();
       _selectedBlock = null;
+      _quoteSelection = null;
       _selectedAt = null;
+      _draggingStartHandle = null;
+      _dragLoupe = null;
       if (user) _userMoved();
       if (identical(_pendingLayout, _layout)) _cancelPending();
       if (_pendingGoal?.block == place.block) {
@@ -744,6 +756,8 @@ class ReaderScreenState extends State<ReaderScreen> {
       _selectedBlock = null;
       _quoteSelection = null;
       _selectedAt = null;
+      _draggingStartHandle = null;
+      _dragLoupe = null;
     });
     _reportShownPage();
     if (!auto && !gesture) _saveScreenPosition();
@@ -928,6 +942,8 @@ class ReaderScreenState extends State<ReaderScreen> {
       _selectedBlock = null;
       _quoteSelection = null;
       _selectedAt = null;
+      _draggingStartHandle = null;
+      _dragLoupe = null;
     });
     _onNarration();
   }
@@ -989,27 +1005,46 @@ class ReaderScreenState extends State<ReaderScreen> {
     );
     final b = hit.block;
     if (b == null || !book.blocks[b].isSpoken) return;
+    final primaryFrags = _current.fragments.where((f) => f.block == b && !f.secondary).toList();
+    if (primaryFrags.isEmpty) return;
     _setPanels(false);
-    final frag = _current.fragments.firstWhere((f) => f.block == b);
+    final frag = primaryFrags.first;
     final blockText = (activeTranslations[b] ?? book.blocks[b]).text;
+    final exactOffset = textOffsetAt(
+      book: book,
+      page: _current,
+      style: _style,
+      columnWidth: _column.width,
+      p: local,
+      translatedBlocks: activeTranslations,
+    );
+    final hitOff = exactOffset != null && exactOffset.block == b ? exactOffset.offset : frag.start;
+    final sentence = sentenceRangeAt(blockText, hitOff, maxChars: maxQuoteChars);
+    unawaited(HapticFeedback.selectionClick());
     setState(() {
       _selectedBlock = b;
       _selectedAt = ReadingPosition(b, frag.start);
+      _draggingStartHandle = null;
+      _dragLoupe = null;
       _quoteSelection = (
         startBlock: b,
-        startOffset: 0,
+        startOffset: sentence.start,
         endBlock: b,
-        endOffset: math.min(blockText.length, maxQuoteChars),
+        endOffset: sentence.end,
       );
     });
   }
 
-  void _dragQuoteHandle({required bool isStart, required Offset localPosition}) {
+  void _dragQuoteHandle(Offset globalPosition) {
     final sel = _quoteSelection;
-    if (sel == null) return;
+    var isStart = _draggingStartHandle;
+    if (sel == null || isStart == null) return;
+    final box = _readerStackKey.currentContext?.findRenderObject() as RenderBox?;
+    final localInStack = box != null ? box.globalToLocal(globalPosition) : globalPosition;
+    // Sample ~24 dp above the finger tip because the teardrop knob hangs beneath the text line.
+    final local = localInStack - Offset(_pad.left, _pad.top) - const Offset(0, 24);
     final viewMode = s.library.bookViewMode(book.id);
     final activeTranslations = viewMode == ViewMode.original ? const <int, Block>{} : _translatedBlocks;
-    final local = localPosition - Offset(_pad.left, _pad.top);
     final hit = textOffsetAt(
       book: book,
       page: _current,
@@ -1019,20 +1054,58 @@ class ReaderScreenState extends State<ReaderScreen> {
       translatedBlocks: activeTranslations,
     );
     if (hit == null) return;
-    final candidate = isStart
-        ? QuoteSpan(startBlock: hit.block, startOffset: hit.offset, endBlock: sel.endBlock, endOffset: sel.endOffset)
-        : QuoteSpan(startBlock: sel.startBlock, startOffset: sel.startOffset, endBlock: hit.block, endOffset: hit.offset);
+    final hitBlockText = (activeTranslations[hit.block] ?? book.blocks[hit.block]).text;
+    var snapped = snapWordOffset(hitBlockText, hit.offset, isStart: isStart);
+
+    // Cross-over handling: if dragged past the opposite handle, seamlessly swap roles under the same pointer.
+    var nextStartB = isStart ? hit.block : sel.startBlock;
+    var nextStartO = isStart ? snapped : sel.startOffset;
+    var nextEndB = isStart ? sel.endBlock : hit.block;
+    var nextEndO = isStart ? sel.endOffset : snapped;
+
+    if (isStart && (nextStartB > sel.endBlock || (nextStartB == sel.endBlock && nextStartO >= sel.endOffset))) {
+      isStart = false;
+      snapped = snapWordOffset(hitBlockText, hit.offset, isStart: false);
+      nextStartB = sel.endBlock;
+      nextStartO = sel.endOffset;
+      nextEndB = hit.block;
+      nextEndO = snapped;
+    } else if (!isStart &&
+        (nextEndB < sel.startBlock || (nextEndB == sel.startBlock && nextEndO <= sel.startOffset))) {
+      isStart = true;
+      snapped = snapWordOffset(hitBlockText, hit.offset, isStart: true);
+      nextStartB = hit.block;
+      nextStartO = snapped;
+      nextEndB = sel.startBlock;
+      nextEndO = sel.startOffset;
+    }
+
+    final candidate = QuoteSpan(
+      startBlock: nextStartB,
+      startOffset: nextStartO,
+      endBlock: nextEndB,
+      endOffset: nextEndO,
+    );
     final extracted = extractQuoteText(book, candidate, translatedBlocks: activeTranslations);
     if (extracted.displayText.isEmpty) return;
     final c = extracted.clampedSpan;
+    final nextSelection = (
+      startBlock: c.startBlock,
+      startOffset: c.startOffset,
+      endBlock: c.endBlock,
+      endOffset: c.endOffset,
+    );
+    if (nextSelection != sel) {
+      unawaited(HapticFeedback.selectionClick());
+    }
+    final wordBounds = wordRangeAt(hitBlockText, hit.offset);
+    final word = hitBlockText.substring(wordBounds.start, wordBounds.end).trim();
     setState(() {
+      _draggingStartHandle = isStart;
       _selectedBlock = c.startBlock;
-      _quoteSelection = (
-        startBlock: c.startBlock,
-        startOffset: c.startOffset,
-        endBlock: c.endBlock,
-        endOffset: c.endOffset,
-      );
+      _selectedAt = ReadingPosition(c.startBlock, c.startOffset);
+      _quoteSelection = nextSelection;
+      _dragLoupe = word.isEmpty ? null : (word: word, pos: localInStack);
     });
   }
 
@@ -1040,10 +1113,18 @@ class ReaderScreenState extends State<ReaderScreen> {
     QuoteSpan span, {
     bool spanIsTranslated = false,
     bool fullBlockSpan = false,
+    bool preserveSelectionOnReturn = false,
   }) async {
-    _clearSelection();
+    if (!preserveSelectionOnReturn) {
+      _clearSelection();
+    } else {
+      setState(() {
+        _draggingStartHandle = null;
+        _dragLoupe = null;
+      });
+    }
     final lang = _effectiveTargetLang();
-    await _push<void>(
+    final result = await _push<QuoteBuilderResult>(
       QuoteBuilderScreen(
         services: s,
         book: book,
@@ -1055,6 +1136,74 @@ class ReaderScreenState extends State<ReaderScreen> {
         fullBlockSpan: fullBlockSpan,
       ),
     );
+    if (!mounted || !preserveSelectionOnReturn) return;
+    if (result != null) {
+      var norm = result.span.normalized();
+      final readerUsesTrans = s.library.bookViewMode(book.id) != ViewMode.original &&
+          _translatedBlocks.containsKey(norm.startBlock);
+      if (result.isTranslated != readerUsesTrans) {
+        if (norm.startBlock == norm.endBlock && _translatedBlocks.containsKey(norm.startBlock)) {
+          final origText = book.blocks[norm.startBlock].text;
+          final transText = _translatedBlocks[norm.startBlock]!.text;
+          final paired = pairBilingualQuote(
+            primaryBlockText: result.isTranslated ? transText : origText,
+            startOffset: norm.startOffset,
+            endOffset: norm.endOffset,
+            secondaryBlockText: result.isTranslated ? origText : transText,
+          );
+          norm = QuoteSpan(
+            startBlock: norm.startBlock,
+            startOffset: paired.start,
+            endBlock: norm.startBlock,
+            endOffset: paired.end,
+          );
+        } else {
+          final targetTranslations = readerUsesTrans ? _translatedBlocks : const <int, Block>{};
+          final endLen = (targetTranslations[norm.endBlock] ?? book.blocks[norm.endBlock]).text.length;
+          norm = extractQuoteText(
+            book,
+            QuoteSpan(startBlock: norm.startBlock, startOffset: 0, endBlock: norm.endBlock, endOffset: endLen),
+            translatedBlocks: targetTranslations,
+          ).clampedSpan;
+        }
+      }
+      final onCurrent = _current.fragments.any(
+        (f) => !f.secondary && f.block >= norm.startBlock && f.block <= norm.endBlock,
+      );
+      if (onCurrent) {
+        setState(() {
+          _selectedBlock = norm.startBlock;
+          _selectedAt = ReadingPosition(norm.startBlock, norm.startOffset);
+          _quoteSelection = (
+            startBlock: norm.startBlock,
+            startOffset: norm.startOffset,
+            endBlock: norm.endBlock,
+            endOffset: norm.endOffset,
+          );
+        });
+      } else {
+        final targetPage = layout.findPage(norm.startBlock, norm.startOffset, preferredPage: _page);
+        if (targetPage != null) {
+          setState(() {
+            _cancelPending();
+            _page = targetPage;
+            _anchor = _pagePosition;
+            _resetPages();
+            _selectedBlock = norm.startBlock;
+            _selectedAt = ReadingPosition(norm.startBlock, norm.startOffset);
+            _quoteSelection = (
+              startBlock: norm.startBlock,
+              startOffset: norm.startOffset,
+              endBlock: norm.endBlock,
+              endOffset: norm.endOffset,
+            );
+          });
+        } else {
+          _clearSelection();
+          _goToPlace(norm.startBlock, norm.startOffset);
+        }
+      }
+    }
   }
 
   void _setPanels(bool v) {
@@ -1095,6 +1244,8 @@ class ReaderScreenState extends State<ReaderScreen> {
       _selectedBlock = null;
       _quoteSelection = null;
       _selectedAt = null;
+      _draggingStartHandle = null;
+      _dragLoupe = null;
     });
     narration.readFrom(book, block);
   }
@@ -1273,6 +1424,7 @@ class ReaderScreenState extends State<ReaderScreen> {
         };
         final previewChapter = _sliderDrag == null ? _current.chapter : book.chapterOf(book.placeAt(_sliderDrag!).$1);
         return Stack(
+          key: _readerStackKey,
           children: [
             Positioned.fill(
               child: Listener(
@@ -1305,7 +1457,7 @@ class ReaderScreenState extends State<ReaderScreen> {
                     key: ValueKey('pages-$_generation'),
                     controller: _pc,
                     // Even the single ready page accepts a gesture toward a not-yet-computed edge.
-                    physics: !_reflowing
+                    physics: !_reflowing && _draggingStartHandle == null
                         ? const AlwaysScrollableScrollPhysics() : const NeverScrollableScrollPhysics(),
                     onPageChanged: (i) => _onPageChangedFrom(generation, i),
                     itemCount: _layout!.pages.length,
@@ -1534,74 +1686,195 @@ class ReaderScreenState extends State<ReaderScreen> {
     );
   }
 
-  /// Draggable custom text selection start/end handles on [BookPage] (Spec 004, FR-7).
+  /// Draggable custom text selection teardrop handles + active magnifier loupe on [BookPage] (Spec 004, FR-7).
   List<Widget> _quoteHandles(BuildContext context, Size area) {
     final sel = _quoteSelection;
     if (sel == null) return const [];
-    var startFrags = _current.fragments.where((f) => f.block == sel.startBlock && !f.secondary).toList();
-    if (startFrags.isEmpty) {
-      startFrags = _current.fragments.where((f) => f.block == sel.startBlock).toList();
+    final viewMode = s.library.bookViewMode(book.id);
+    final activeTranslations = viewMode == ViewMode.original ? const <int, Block>{} : _translatedBlocks;
+    final anchors = selectionHandleAnchors(
+      book: book,
+      page: _current,
+      style: _style,
+      columnWidth: _column.width,
+      selection: sel,
+      translatedBlocks: activeTranslations,
+    );
+    if (anchors == null) {
+      if (_draggingStartHandle != null || _dragLoupe != null) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && (_draggingStartHandle != null || _dragLoupe != null)) {
+            setState(() {
+              _draggingStartHandle = null;
+              _dragLoupe = null;
+            });
+          }
+        });
+      }
+      return const [];
     }
-    var endFrags = _current.fragments.where((f) => f.block == sel.endBlock && !f.secondary).toList();
-    if (endFrags.isEmpty) {
-      endFrags = _current.fragments.where((f) => f.block == sel.endBlock).toList();
-    }
-    if (startFrags.isEmpty || endFrags.isEmpty) return const [];
     final scheme = Theme.of(context).colorScheme;
-    const handleSize = 28.0;
-    final startPos = Offset(
-      (_pad.left - handleSize / 2).clamp(4, area.width - handleSize - 4),
-      (_pad.top + startFrags.first.top - handleSize / 2).clamp(_topInset + 4, area.height - _pad.bottom - handleSize),
-    );
-    final endPos = Offset(
-      (_pad.left + _column.width - handleSize / 2).clamp(4, area.width - handleSize - 4),
-      (_pad.top + endFrags.last.top + endFrags.last.height - handleSize / 2)
-          .clamp(_topInset + 4, area.height - _pad.bottom - handleSize),
-    );
+    const hitSize = 48.0;
+    const knobSize = 22.0;
 
-    Widget handle(Key key, Offset pos, bool isStart) => Positioned(
-      left: pos.dx,
-      top: pos.dy,
-      child: GestureDetector(
-        key: key,
-        behavior: HitTestBehavior.opaque,
-        onPanUpdate: (d) => _dragQuoteHandle(
-          isStart: isStart,
-          localPosition: d.localPosition + pos,
-        ),
-        child: Container(
-          width: handleSize,
-          height: handleSize,
-          decoration: BoxDecoration(
-            color: scheme.primary,
-            shape: BoxShape.circle,
-            border: Border.all(color: scheme.onPrimary, width: 2),
-          ),
-          child: Icon(
-            isStart ? Icons.arrow_right_rounded : Icons.arrow_left_rounded,
-            size: 18,
-            color: scheme.onPrimary,
-          ),
+    Widget caret(Offset top, Offset bottom) => Positioned(
+      left: top.dx + _pad.left - 1.25,
+      top: top.dy + _pad.top,
+      width: 2.5,
+      height: math.max(12.0, bottom.dy - top.dy),
+      child: IgnorePointer(
+        child: DecoratedBox(
+          decoration: BoxDecoration(color: scheme.primary, borderRadius: BorderRadius.circular(2)),
         ),
       ),
     );
 
+    Widget handle(Key key, Offset bottomAnchor, bool isStart) {
+      final centerX =
+          (_pad.left + bottomAnchor.dx).clamp(hitSize / 2, math.max(hitSize / 2, area.width - hitSize / 2)).toDouble();
+      final topY = (_pad.top + bottomAnchor.dy - 4)
+          .clamp(_topInset + 2, math.max(_topInset + 2, area.height - _pad.bottom - hitSize))
+          .toDouble();
+      return Positioned(
+        left: centerX - hitSize / 2,
+        top: topY,
+        width: hitSize,
+        height: hitSize,
+        child: Listener(
+          onPointerDown: (_) => setState(() => _draggingStartHandle = isStart),
+          onPointerUp: (_) {
+            if (_draggingStartHandle != null || _dragLoupe != null) {
+              setState(() {
+                _draggingStartHandle = null;
+                _dragLoupe = null;
+              });
+            }
+          },
+          onPointerCancel: (_) {
+            if (_draggingStartHandle != null || _dragLoupe != null) {
+              setState(() {
+                _draggingStartHandle = null;
+                _dragLoupe = null;
+              });
+            }
+          },
+          child: GestureDetector(
+            key: key,
+            behavior: HitTestBehavior.opaque,
+            onPanStart: (d) => _dragQuoteHandle(d.globalPosition),
+            onPanUpdate: (d) => _dragQuoteHandle(d.globalPosition),
+            onPanEnd: (_) => setState(() {
+              _draggingStartHandle = null;
+              _dragLoupe = null;
+            }),
+            onPanCancel: () => setState(() {
+              _draggingStartHandle = null;
+              _dragLoupe = null;
+            }),
+            child: Align(
+              alignment: Alignment.topCenter,
+              child: Padding(
+                padding: const EdgeInsets.only(top: 4),
+                child: Transform.rotate(
+                  angle: math.pi / 4,
+                  child: Container(
+                    width: knobSize,
+                    height: knobSize,
+                    decoration: BoxDecoration(
+                      color: scheme.primary,
+                      borderRadius: const BorderRadius.only(
+                        topLeft: Radius.zero,
+                        topRight: Radius.circular(knobSize / 2),
+                        bottomLeft: Radius.circular(knobSize / 2),
+                        bottomRight: Radius.circular(knobSize / 2),
+                      ),
+                      border: Border.all(color: scheme.onPrimary, width: 2),
+                      boxShadow: [
+                        BoxShadow(
+                          color: scheme.shadow.withValues(alpha: 0.28),
+                          blurRadius: 6,
+                          offset: const Offset(0, 2),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
     return [
-      handle(const Key('quote-handle-start'), startPos, true),
-      handle(const Key('quote-handle-end'), endPos, false),
+      caret(anchors.startTop, anchors.startBottom),
+      caret(anchors.endTop, anchors.endBottom),
+      handle(const Key('quote-handle-start'), anchors.startBottom, true),
+      handle(const Key('quote-handle-end'), anchors.endBottom, false),
+      if (_dragLoupe != null)
+        Positioned(
+          left: (_dragLoupe!.pos.dx - 76).clamp(12.0, math.max(12.0, area.width - 164.0)),
+          top: (_dragLoupe!.pos.dy - 72).clamp(_topInset + 6, math.max(_topInset + 6, area.height - _pad.bottom - 44)),
+          width: 152,
+          child: IgnorePointer(
+            child: Center(
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                decoration: BoxDecoration(
+                  color: scheme.surfaceContainerHigh,
+                  borderRadius: BorderRadius.circular(999),
+                  border: Border.all(color: scheme.primary, width: 1.5),
+                  boxShadow: [
+                    BoxShadow(
+                      color: scheme.shadow.withValues(alpha: 0.25),
+                      blurRadius: 10,
+                      offset: const Offset(0, 4),
+                    ),
+                  ],
+                ),
+                child: Text(
+                  _dragLoupe!.word,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontFamily: bookFontFamily,
+                    fontSize: 14,
+                    fontWeight: FontWeight.w700,
+                    color: scheme.onSurface,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
     ];
   }
 
-  /// "Read from here" and "Audio quote" pill — positioned cleanly without colliding with text or edges.
+  /// Primary "Read from here" + secondary "Quote" pills, positioned safely without colliding with handles or PlayerPanel.
   Widget _readFromHere(BuildContext context, Size area) {
+    if (_draggingStartHandle != null) return const SizedBox.shrink();
+    final viewMode = s.library.bookViewMode(book.id);
+    final activeTranslations = viewMode == ViewMode.original ? const <int, Block>{} : _translatedBlocks;
+    final anchors = _quoteSelection == null
+        ? null
+        : selectionHandleAnchors(
+            book: book,
+            page: _current,
+            style: _style,
+            columnWidth: _column.width,
+            selection: _quoteSelection!,
+            translatedBlocks: activeTranslations,
+          );
     final frags = _current.fragments.where((f) => f.block == _selectedBlock).toList();
-    if (frags.isEmpty) return const SizedBox.shrink();
+    if (anchors == null && frags.isEmpty) return const SizedBox.shrink();
     const button = 48.0;
-    final top = _pad.top + frags.first.top;
-    final bottom = _pad.top + frags.last.top + frags.last.height;
+    final likelyTwoRows = area.width < 360 || MediaQuery.textScalerOf(context).scale(1) > 1.25;
+    final pillHeight = likelyTwoRows ? 104.0 : button;
+    final top = _pad.top + (anchors?.startTop.dy ?? frags.first.top);
+    final bottom = _pad.top + (anchors?.endBottom.dy ?? (frags.last.top + frags.last.height));
     final minY = _topInset + 8;
-    final maxY = area.height - _pad.bottom - button - 8;
-    final double y = (top - button - 12 >= minY ? top - button - 12 : bottom + 12).clamp(minY, math.max(minY, maxY));
+    final maxY = area.height - _pad.bottom - pillHeight - 8;
+    final double y = (top - pillHeight - 14 >= minY ? top - pillHeight - 14 : bottom + 40).clamp(minY, math.max(minY, maxY));
     final span = _quoteSelection != null
         ? QuoteSpan(
             startBlock: _quoteSelection!.startBlock,
@@ -1615,6 +1888,7 @@ class ReaderScreenState extends State<ReaderScreen> {
             endBlock: _selectedBlock!,
             endOffset: book.blocks[_selectedBlock!].text.length,
           );
+    final scheme = Theme.of(context).colorScheme;
     return Positioned(
       left: 8,
       right: 8,
@@ -1622,37 +1896,45 @@ class ReaderScreenState extends State<ReaderScreen> {
       child: Center(
         child: Wrap(
           alignment: WrapAlignment.center,
-          spacing: 6,
-          runSpacing: 6,
+          spacing: 10,
+          runSpacing: 8,
           children: [
             FilledButton.icon(
               key: const Key('read-from-here'),
               style: FilledButton.styleFrom(
                 minimumSize: const Size(0, button),
                 elevation: 6,
-                shadowColor: Theme.of(context).colorScheme.shadow,
-                padding: const EdgeInsets.symmetric(horizontal: 10),
+                shadowColor: scheme.shadow,
+                padding: const EdgeInsets.symmetric(horizontal: 14),
               ),
               onPressed: () => readFrom(_selectedBlock!),
               icon: const Icon(Icons.play_arrow_rounded, size: 18),
               label: Text(context.l10n.readFromHere),
             ),
             if (s.quoteAudio != null)
-              FilledButton.tonalIcon(
+              OutlinedButton.icon(
                 key: const Key('audio-quote-btn'),
-                style: FilledButton.styleFrom(
+                style: OutlinedButton.styleFrom(
                   minimumSize: const Size(0, button),
-                  elevation: 6,
-                  shadowColor: Theme.of(context).colorScheme.shadow,
-                  padding: const EdgeInsets.symmetric(horizontal: 10),
+                  backgroundColor: scheme.surface,
+                  foregroundColor: scheme.onSurface,
+                  side: BorderSide(color: scheme.outlineVariant),
+                  elevation: 4,
+                  shadowColor: scheme.shadow,
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
                 ),
                 onPressed: () {
-                  final isTrans = s.library.bookViewMode(book.id) != ViewMode.original &&
-                      _translatedBlocks.containsKey(span.startBlock);
-                  unawaited(_openQuoteBuilderForSpan(span, spanIsTranslated: isTrans));
+                  final isTrans = viewMode != ViewMode.original && _translatedBlocks.containsKey(span.startBlock);
+                  unawaited(
+                    _openQuoteBuilderForSpan(
+                      span,
+                      spanIsTranslated: isTrans,
+                      preserveSelectionOnReturn: true,
+                    ),
+                  );
                 },
-                icon: const Icon(Icons.format_quote_rounded, size: 18),
-                label: Text(context.l10n.audioQuote),
+                icon: Icon(Icons.format_quote_rounded, size: 18, color: scheme.onSurfaceVariant),
+                label: Text(context.l10n.quoteReaderShort),
               ),
           ],
         ),

@@ -23,6 +23,12 @@ class QuoteAudioClip {
   final Duration duration;
 }
 
+abstract interface class QuotePreviewPlayer {
+  Stream<({bool playing, Duration position, Duration duration, bool failed})> get events;
+  Future<Duration> playFile(String path, {Duration? fallbackDuration});
+  Future<void> stop();
+}
+
 abstract interface class QuoteAudioResolver {
   bool hasCachedAudio({
     required String bookId,
@@ -121,6 +127,11 @@ abstract interface class QuoteExporter {
     required String outputName,
   });
 
+  Future<String> exportPng({
+    required List<int> cardPngBytes,
+    required String outputName,
+  });
+
   Future<void> shareFile({
     required String path,
     required String mimeType,
@@ -137,6 +148,7 @@ class DelegatingQuoteExporter implements QuoteExporter {
   const DelegatingQuoteExporter({
     required this.onExportMp4,
     required this.onExportOggOpus,
+    this.onExportPng,
     required this.onShareFile,
     required this.onShareText,
   });
@@ -150,6 +162,7 @@ class DelegatingQuoteExporter implements QuoteExporter {
     required int accentColor,
   }) onExportMp4;
   final Future<String> Function({required String audioPath, required String outputName}) onExportOggOpus;
+  final Future<String> Function({required List<int> cardPngBytes, required String outputName})? onExportPng;
   final Future<void> Function({required String path, required String mimeType, String subject}) onShareFile;
   final Future<void> Function({required String text, String subject}) onShareText;
 
@@ -175,6 +188,15 @@ class DelegatingQuoteExporter implements QuoteExporter {
       onExportOggOpus(audioPath: audioPath, outputName: outputName);
 
   @override
+  Future<String> exportPng({required List<int> cardPngBytes, required String outputName}) {
+    final handler = onExportPng;
+    if (handler == null) {
+      throw UnsupportedError('PNG export is not configured');
+    }
+    return handler(cardPngBytes: cardPngBytes, outputName: outputName);
+  }
+
+  @override
   Future<void> shareFile({required String path, required String mimeType, String subject = ''}) =>
       onShareFile(path: path, mimeType: mimeType, subject: subject);
 
@@ -186,6 +208,7 @@ class DelegatingQuoteExporter implements QuoteExporter {
 class FakeQuoteExporter implements QuoteExporter {
   final mp4Calls = <({String outputName, int width, int height, String audioPath})>[];
   final oggCalls = <({String outputName, String audioPath})>[];
+  final pngCalls = <({String outputName, int byteCount})>[];
   final sharedFiles = <({String path, String mimeType})>[];
   final sharedTexts = <String>[];
 
@@ -205,6 +228,12 @@ class FakeQuoteExporter implements QuoteExporter {
   @override
   Future<String> exportOggOpus({required String audioPath, required String outputName}) async {
     oggCalls.add((outputName: outputName, audioPath: audioPath));
+    return '/fake/$outputName';
+  }
+
+  @override
+  Future<String> exportPng({required List<int> cardPngBytes, required String outputName}) async {
+    pngCalls.add((outputName: outputName, byteCount: cardPngBytes.length));
     return '/fake/$outputName';
   }
 

@@ -237,6 +237,8 @@ class NarrationAudioFocus {
     required this.session,
     required this.media,
     required this.failed,
+    this.onInterruptExternal,
+    this.isExternalPlaying,
   }) {
     _interruptions = session.interruptions.listen((event) {
       if (event.begin) _pause();
@@ -250,6 +252,8 @@ class NarrationAudioFocus {
   final AudioFocusSession session;
   final NarrationMediaHandler media;
   final void Function(Object, StackTrace) failed;
+  final void Function()? onInterruptExternal;
+  final bool Function()? isExternalPlaying;
   late final StreamSubscription<AudioInterruptionEvent> _interruptions;
   late final StreamSubscription<void> _noisy;
   Future<bool>? _activation;
@@ -279,6 +283,7 @@ class NarrationAudioFocus {
 
   void _sampleChanged() {
     if ((sampler.state == SampleState.idle || sampler.state == SampleState.failed) &&
+        !(isExternalPlaying?.call() ?? false) &&
         (!controller.isActive || controller.state == NarrationState.paused)) {
       _release();
     }
@@ -289,6 +294,7 @@ class NarrationAudioFocus {
     _active = false;
     controller.pause();
     sampler.stop();
+    onInterruptExternal?.call();
   }
 
   void _changed() {
@@ -304,7 +310,7 @@ class NarrationAudioFocus {
     } else {
       _revision++;
       _active = false;
-      if (sampler.state != SampleState.playing) _release();
+      if (sampler.state != SampleState.playing && !(isExternalPlaying?.call() ?? false)) _release();
     }
   }
 
@@ -328,6 +334,15 @@ class NarrationAudioFocus {
   }
 
   Future<bool> activateSample() => _setActive(true);
+
+  void releaseSampleIfIdle() {
+    if (_disposed) return;
+    if (sampler.state != SampleState.playing &&
+        !(isExternalPlaying?.call() ?? false) &&
+        (!controller.isActive || controller.state == NarrationState.paused)) {
+      _release();
+    }
+  }
   Future<void> dispose() async {
     _disposed = true;
     _revision++;

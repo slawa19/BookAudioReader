@@ -673,6 +673,9 @@ class AppLocalizationsPl extends AppLocalizations {
   String get audioQuote => 'Cytat audio';
 
   @override
+  String get quoteReaderShort => 'Cytat';
+
+  @override
   String get quoteBuilderTitle => 'Kreator cytatu';
 
   @override
@@ -685,7 +688,10 @@ class AppLocalizationsPl extends AppLocalizations {
   String get quoteThemePaper => 'Papier';
 
   @override
-  String get quoteThemeIndigo => 'Nocny indygo';
+  String get quoteThemeSepia => 'Sepia';
+
+  @override
+  String get quoteThemeDark => 'Ciemny';
 
   @override
   String get quoteFormatVertical => '9:16 Relacja';
@@ -703,19 +709,126 @@ class AppLocalizationsPl extends AppLocalizations {
   String get quoteExportVoice => 'Wiadomość głosowa';
 
   @override
+  String get quoteExportImage => 'Obraz PNG';
+
+  @override
   String get quoteExportMarkdown => 'Kopiuj Markdown';
+
+  @override
+  String get quoteExportVideoSub => 'Karta z głosem lektora';
+
+  @override
+  String get quoteExportVoiceSub => 'Tylko dźwięk · Telegram';
+
+  @override
+  String get quoteExportImageSub => 'Bez dźwięku · od razu';
+
+  @override
+  String get quoteExportMarkdownSub => 'Z autorem i rozdziałem';
 
   @override
   String get quoteCopied => 'Skopiowano cytat Markdown';
 
   @override
-  String get quoteTrimStart => 'Początek';
+  String get quoteFragmentButton => 'Fragment';
 
   @override
-  String get quoteTrimEnd => 'Koniec';
+  String get quoteStyleButton => 'Czcionka';
+
+  @override
+  String get quoteShareButton => 'Udostępnij';
+
+  @override
+  String get quoteFragmentTitle => 'Wybierz fragment';
+
+  @override
+  String get quoteFragmentHint =>
+      'Dotknij słowa, aby przesunąć najbliższą granicę, lub przeciągnij znaczniki.';
+
+  @override
+  String get quoteDone => 'Gotowe';
+
+  @override
+  String get quoteLoadEarlierParagraph => 'Pokaż wcześniejszy akapit';
+
+  @override
+  String get quoteLoadLaterParagraph => 'Pokaż kolejny akapit';
+
+  @override
+  String get quoteFontSizeLabel => 'Rozmiar tekstu';
+
+  @override
+  String quoteFontSizeAuto(String size) {
+    return 'Auto ($size)';
+  }
+
+  @override
+  String quoteFontSizeValue(int size) {
+    return '$size pkt';
+  }
+
+  @override
+  String get quoteFontSizeMaxHint => 'maks.';
+
+  @override
+  String get quoteResetAuto => 'Auto';
+
+  @override
+  String get quoteThemeLabel => 'Wygląd karty';
+
+  @override
+  String get quoteAspectLabel => 'Proporcje';
+
+  @override
+  String get quoteAspectAuto => 'Auto';
 
   @override
   String get quoteBilingualToggle => 'Cytat dwujęzyczny';
+
+  @override
+  String get quoteBilingualHint => 'Pokaż oryginał nad tłumaczeniem';
+
+  @override
+  String quoteOverflowBadge(int count) {
+    return 'Pominięto ~$count';
+  }
+
+  @override
+  String get quoteOverflowBanner =>
+      'Tekst nie mieści się w całości w tych proporcjach';
+
+  @override
+  String get quoteSwitchVertical => 'Przełącz na 9:16';
+
+  @override
+  String get quoteTrimFragmentAction => 'Skróć';
+
+  @override
+  String get quoteOverflowExportHint =>
+      'Karta jest przepełniona — zmniejsz rozmiar, wybierz 9:16 lub wyślij głos / tekst.';
+
+  @override
+  String get quotePreviewPrepare => 'Posłuchaj (utworzy dźwięk)';
+
+  @override
+  String get quotePreviewCached => 'Posłuchaj (z pamięci)';
+
+  @override
+  String get quotePreviewPreparing => 'Przygotowuję dźwięk…';
+
+  @override
+  String quotePreviewPlaying(String elapsed, String total) {
+    return 'Pauza · $elapsed / $total';
+  }
+
+  @override
+  String get quoteShareConfirmAudio => 'Utwórz i udostępnij';
+
+  @override
+  String get quoteShareConfirmReady => 'Udostępnij';
+
+  @override
+  String get quoteShareConfirmImage => 'Udostępnij PNG';
 
   @override
   String quoteCharCount(int count) {
