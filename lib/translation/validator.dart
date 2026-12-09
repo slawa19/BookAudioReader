@@ -6,6 +6,7 @@ import '../book/model.dart';
 import '../book/speech_text.dart';
 import 'markup.dart';
 import 'memory.dart';
+import 'windows.dart' show isTranslatableBlock;
 import 'store.dart';
 
 class ValidationResult {
@@ -34,8 +35,10 @@ String _normWs(String s) => s.trim().replaceAll(RegExp(r'\s+'), ' ').toLowerCase
 String _collapseWs(String s) => s.trim().replaceAll(RegExp(r'\s+'), ' ');
 
 bool _sourceRepeatsContext(String currentSourceNorm, String pairedSourceNorm) {
+  if (pairedSourceNorm.isEmpty) return false;
+  if (currentSourceNorm == pairedSourceNorm) return true;
+  if (pairedSourceNorm.runes.length >= 8 && currentSourceNorm.contains(pairedSourceNorm)) return true;
   if (pairedSourceNorm.runes.length < 25) return false;
-  if (currentSourceNorm.contains(pairedSourceNorm)) return true;
   // Also exempt when an individual >= 25-rune sentence/clause of the paired source block repeats verbatim.
   for (final part in pairedSourceNorm.split(RegExp(r'[.!?…।॥؟。！？\n]+'))) {
     final p = part.trim();
@@ -115,7 +118,8 @@ DecodedWindowResult validateAndDecodeWindow({
     final enc = encodedBlocks[i];
     final rawOut = translatedById[src.index] ?? '';
 
-    if (src.isSpoken && src.text.trim().isNotEmpty && rawOut.trim().isEmpty) {
+    final translatable = isTranslatableBlock(src);
+    if (translatable && rawOut.trim().isEmpty) {
       hardErrors.add('Block ${src.index}: empty translation for non-empty spoken block');
       continue;
     }
@@ -128,7 +132,7 @@ DecodedWindowResult validateAndDecodeWindow({
       continue;
     }
 
-    if (src.isSpoken && src.text.trim().isNotEmpty && decoded.displayText.trim().isEmpty) {
+    if (translatable && decoded.displayText.trim().isEmpty) {
       hardErrors.add('Block ${src.index}: decoded display text is empty');
       continue;
     }
@@ -136,8 +140,8 @@ DecodedWindowResult validateAndDecodeWindow({
     // Universal script-agnostic scalar-count bounds (ratios are warnings only; operational anti-runaway ceiling is hard).
     final srcRunes = _collapseWs(src.text).runes.length;
     final dstRunes = _collapseWs(decoded.displayText).runes.length;
-    final hasSpokenContent = src.isSpoken && speechText(src).text.trim().isNotEmpty;
-    if (hasSpokenContent && srcRunes > 0) {
+    final hasTranslatableContent = translatable && speechText(src).text.trim().isNotEmpty;
+    if (hasTranslatableContent && srcRunes > 0) {
       final runawayCap = math.min(20000, math.max(400, srcRunes * 12));
       if (dstRunes > runawayCap) {
         hardErrors.add('Block ${src.index}: runaway output length ($srcRunes -> $dstRunes scalars)');

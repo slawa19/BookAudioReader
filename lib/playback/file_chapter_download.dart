@@ -39,6 +39,7 @@ class FileChapterDownloads extends ChapterDownloads {
     queue.audio.addListener(_refresh);
     _chapterSub = translator?.onChapterUpdated.listen((e) {
       final key = _cacheKey(e.bookId, e.targetLang, e.chapterIndex);
+      _hydrateVersions[key] = (_hydrateVersions[key] ?? 0) + 1;
       _cachedChapters.remove(key);
       _hydratedKeys.remove(key);
       if (e.invalidated) {
@@ -93,8 +94,10 @@ class FileChapterDownloads extends ChapterDownloads {
   final Duration maxSingleAttemptCharge;
   StreamSubscription<ChapterUpdateEvent>? _chapterSub;
   final Map<String, ChapterTranslation> _cachedChapters = {};
+  final Map<String, int> _hydrateVersions = {};
   final Set<String> _hydratedKeys = {};
   final Set<String> _hydratingKeys = {};
+  Completer<void>? _bgSuspendSignal;
   ChapterDownloadTask? _task;
   Book? _book;
   NarrationSource? _taskSource;
@@ -162,6 +165,7 @@ class FileChapterDownloads extends ChapterDownloads {
     if (tr == null || _disposed) return;
     final key = _cacheKey(book.id, lang, chapter);
     if (!_hydratingKeys.add(key)) return;
+    final startVer = _hydrateVersions[key] ?? 0;
     try {
       final loaded = await tr.store.loadChapter(
         book.id,
@@ -169,7 +173,7 @@ class FileChapterDownloads extends ChapterDownloads {
         targetLang: lang,
         parserVersion: book.parserVersion,
       );
-      if (_disposed) return;
+      if (_disposed || (_hydrateVersions[key] ?? 0) != startVer) return;
       _hydratedKeys.add(key);
       if (loaded != null) {
         _cachedChapters[key] = loaded;
@@ -179,6 +183,12 @@ class FileChapterDownloads extends ChapterDownloads {
       // Background hydration ignores transient store errors; start/_prepareAndRefresh handles failures.
     } finally {
       _hydratingKeys.remove(key);
+      if (!_disposed && (_hydrateVersions[key] ?? 0) != startVer) {
+        final targetBook = _cachedBookOrNull(book.id);
+        if (targetBook != null) {
+          unawaited(_hydrateChapter(targetBook, lang, chapter));
+        }
+      }
     }
   }
 
@@ -271,6 +281,9 @@ class FileChapterDownloads extends ChapterDownloads {
     _detach();
     _taskGeneration++;
     _translating = false;
+    final prevPause = _bgSuspendSignal;
+    if (prevPause != null && !prevPause.isCompleted) prevPause.complete();
+    _bgSuspendSignal = _foreground ? Completer<void>() : null;
     _consecutiveFailures = 0;
     _activeRetryTime = Duration.zero;
     _lastReadyChars = 0;
@@ -309,6 +322,8 @@ class FileChapterDownloads extends ChapterDownloads {
     if (t == null || book == null || tr == null || _disposed) return;
     final gen = _taskGeneration;
     final lang = _resolvedLang(book);
+    _bgSuspendSignal ??= Completer<void>();
+    final pauseSignal = _bgSuspendSignal!.future;
     _translating = true;
     _setAwake(_foreground);
     try {
@@ -318,6 +333,7 @@ class FileChapterDownloads extends ChapterDownloads {
         targetLang: lang,
         shouldContinue: () =>
             !_disposed && _foreground && gen == _taskGeneration && _task != null && _task!.status == DownloadStatus.running,
+        pauseSignal: pauseSignal,
         maxRetryTime: maxActiveRetryTime,
         maxFailures: maxConsecutiveFailures,
       );
@@ -344,7 +360,6 @@ class FileChapterDownloads extends ChapterDownloads {
       _failed(
         TtsError(e.message, reason: switch (e.reason) {
           TranslationErrorReason.paymentRequired => TtsErrorReason.paymentRequired,
-          TranslationErrorReason.modelNotFound => TtsErrorReason.modelNotFound,
           TranslationErrorReason.invalidKey => TtsErrorReason.invalidKey,
           _ => TtsErrorReason.other,
         }, model: t.profile.model),
@@ -467,6 +482,8 @@ class FileChapterDownloads extends ChapterDownloads {
     if (_foreground == foreground) return;
     _foreground = foreground;
     if (!foreground) {
+      final sig = _bgSuspendSignal;
+      if (sig != null && !sig.isCompleted) sig.complete();
       // Keep interest in a permanent error of an already started request, but not in retries.
       final t = _task;
       final book = _book;
@@ -477,6 +494,8 @@ class FileChapterDownloads extends ChapterDownloads {
         ], active: false);
       }
       _setAwake(false);
+    } else {
+      _bgSuspendSignal = Completer<void>();
     }
     _refresh();
   }
@@ -503,6 +522,9 @@ class FileChapterDownloads extends ChapterDownloads {
     final prevSource = _taskSource;
     _taskGeneration++;
     _translating = false;
+    final sig = _bgSuspendSignal;
+    if (sig != null && !sig.isCompleted) sig.complete();
+    _bgSuspendSignal = null;
     if (prevBook != null && prevSource == NarrationSource.translation) {
       translator?.cancelBook(prevBook.id);
     }
@@ -517,9 +539,15 @@ class FileChapterDownloads extends ChapterDownloads {
   @override
   void forget({String? bookId}) {
     if (bookId == null) {
+      for (final k in _hydrateVersions.keys.toList()) {
+        _hydrateVersions[k] = _hydrateVersions[k]! + 1;
+      }
       _cachedChapters.clear();
       _hydratedKeys.clear();
     } else {
+      for (final k in _hydrateVersions.keys.where((k) => k.startsWith('$bookId::')).toList()) {
+        _hydrateVersions[k] = _hydrateVersions[k]! + 1;
+      }
       _cachedChapters.removeWhere((k, _) => k.startsWith('$bookId::'));
       _hydratedKeys.removeWhere((k) => k.startsWith('$bookId::'));
     }
@@ -530,6 +558,9 @@ class FileChapterDownloads extends ChapterDownloads {
   void dispose() {
     if (_disposed) return;
     _disposed = true;
+    final sig = _bgSuspendSignal;
+    if (sig != null && !sig.isCompleted) sig.complete();
+    _bgSuspendSignal = null;
     unawaited(_chapterSub?.cancel() ?? Future<void>.value());
     queue.settings.removeListener(profileChanged);
     queue.library.removeListener(profileChanged);

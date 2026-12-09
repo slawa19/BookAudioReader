@@ -11,7 +11,12 @@ import '../reader/pagination.dart';
 import '../translation/quotes.dart';
 import 'common.dart';
 
-typedef FragmentPickerResult = ({QuoteSpan primary, QuoteSpan? secondary});
+typedef FragmentPickerResult = ({
+  QuoteSpan primary,
+  QuoteSpan? secondary,
+  bool primaryChanged,
+  bool secondaryChanged,
+});
 
 /// Full-screen continuous-text selector for refining quote boundaries via tap-on-word or teardrop handle drag.
 class QuoteFragmentPickerScreen extends StatefulWidget {
@@ -61,6 +66,8 @@ class _QuoteFragmentPickerScreenState extends State<QuoteFragmentPickerScreen> {
   final GlobalKey _canvasKey = GlobalKey();
   late QuoteSpan _primarySpan;
   QuoteSpan? _secondarySpan;
+  bool _primaryChanged = false;
+  bool _secondaryChanged = false;
   bool _editingSecondary = false;
   late int _windowStart;
   late int _windowEnd;
@@ -112,8 +119,10 @@ class _QuoteFragmentPickerScreenState extends State<QuoteFragmentPickerScreen> {
   void _setActiveSpan(QuoteSpan next) {
     final norm = next.normalized();
     if (_editingSecondary) {
+      if (_secondarySpan != norm) _secondaryChanged = true;
       _secondarySpan = norm;
     } else {
+      if (_primarySpan != norm) _primaryChanged = true;
       _primarySpan = norm;
     }
   }
@@ -588,9 +597,12 @@ class _QuoteFragmentPickerScreenState extends State<QuoteFragmentPickerScreen> {
                       style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(48)),
                       onPressed: charCount == 0
                           ? null
-                          : () => Navigator.of(context).pop<FragmentPickerResult>(
-                                (primary: _primarySpan, secondary: widget.bilingual ? _secondarySpan : null),
-                              ),
+                          : () => Navigator.of(context).pop<FragmentPickerResult>((
+                                primary: _primarySpan,
+                                secondary: widget.bilingual ? _secondarySpan : null,
+                                primaryChanged: _primaryChanged,
+                                secondaryChanged: _secondaryChanged,
+                              )),
                       child: Text(l10n.quoteDone),
                     ),
                   ],

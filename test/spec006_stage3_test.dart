@@ -421,5 +421,45 @@ void main() {
       final rtlText = tester.widget<Text>(find.text('الجملة الأولى فقط مع ترجمة عربية طويلة جدا.'));
       expect(rtlText.textDirection, TextDirection.rtl);
     });
+
+    test('Gate 2 [P1/P2]: Hangul Jamo stays single grapheme, Arabic post-ZWJ splits letters, and Bilingual pageOf(secondary: null) + endsBook work', () {
+      expect(graphemeClusterStarts('\u1100\u1161'), const [0]);
+      expect(graphemeClusterStarts('\u0643\u200D\u0644'), const [0, 2]);
+
+      final book = Book(
+        id: 'bi-pageof',
+        title: 'Title',
+        author: 'A',
+        language: 'en',
+        chapters: const [Chapter(title: 'C1', level: 1, firstBlock: 0, blockCount: 1)],
+        blocks: [
+          Block(index: 0, kind: BlockKind.paragraph, text: 'Long original paragraph sentence. ' * 15),
+        ],
+        notes: const {},
+      );
+      final translations = {
+        0: Block(index: 0, kind: BlockKind.paragraph, text: 'Длинный перевод абзаца книги. ' * 15),
+      };
+      final pag = ChapterPagination()
+        ..start(
+          book: book,
+          style: PageStyle(fontSize: 16, lineHeight: 27, textScaler: TextScaler.noScaling),
+          column: const Size(260, 140),
+          block: 0,
+          offset: 0,
+          throughBook: true,
+          translatedBlocks: translations,
+          bilingual: true,
+        );
+      while (!pag.isComplete) {
+        pag.advancePage();
+      }
+      expect(pag.pages.length, greaterThanOrEqualTo(3));
+      // secondary: null resolves to the Original side start (Page 0), not jumping ahead to Translation!
+      expect(pag.findPage(0, 0, secondary: null), 0);
+      // endsBook must be false on intermediate pages where Original half ended on that page.
+      expect(pag.endsBook(pag.pages.first), isFalse);
+      expect(pag.endsBook(pag.pages.last), isTrue);
+    });
   });
 }

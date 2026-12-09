@@ -261,5 +261,45 @@ void main() {
       expect(res.validation.ok, isTrue);
       expect(res.blocks[0]!.displayText, 'Код использует [[двойные скобки]] безопасно.');
     });
+
+    test('Gate 2 [P1/P2]: short non-European source refrains are exempt and image captions are validated', () {
+      const jaSrc = '彼女は静かにドアを開けた。';
+      const ruLongTarget = 'Она совершенно бесшумно и осторожно приоткрыла тяжёлую дубовую дверь в коридор.';
+      final jaEnc = [encodeBlockForTranslation(const Block(index: 1, kind: BlockKind.paragraph, text: jaSrc))];
+
+      final res = validateAndDecodeWindow(
+        sourceBlocks: const [Block(index: 1, kind: BlockKind.paragraph, text: jaSrc)],
+        encodedBlocks: jaEnc,
+        translatedById: const {1: ruLongTarget},
+        sourceLang: 'ja',
+        targetLang: 'ru',
+        contextSnippets: const [ruLongTarget],
+        sourceContextSnippets: const [jaSrc],
+      );
+      expect(res.validation.ok, isTrue);
+
+      // Image caption empty or runaway translation fails hard validation.
+      const img = Block(index: 2, kind: BlockKind.image, text: 'Harbor map.');
+      final imgEnc = [encodeBlockForTranslation(img)];
+      final emptyImg = validateAndDecodeWindow(
+        sourceBlocks: const [img],
+        encodedBlocks: imgEnc,
+        translatedById: const {2: '   '},
+        sourceLang: 'en',
+        targetLang: 'ru',
+        contextSnippets: const [],
+      );
+      expect(emptyImg.validation.ok, isFalse);
+
+      final runawayImg = validateAndDecodeWindow(
+        sourceBlocks: const [img],
+        encodedBlocks: imgEnc,
+        translatedById: {2: 'word ' * 200},
+        sourceLang: 'en',
+        targetLang: 'ru',
+        contextSnippets: const [],
+      );
+      expect(runawayImg.validation.ok, isFalse);
+    });
   });
 }

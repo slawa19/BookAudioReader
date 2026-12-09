@@ -427,7 +427,8 @@ TranslationMemory filterMemoryUpTo(TranslationMemory source, int maxBlock) {
               for (final b in e.aliasBlocks.entries)
                 if (b.value <= maxBlock) b.key: b.value,
             },
-            genderNote: e.genderNote,
+            genderNote: (e.genderBlock ?? e.firstSeenBlock) <= maxBlock ? e.genderNote : '',
+            genderBlock: (e.genderBlock ?? e.firstSeenBlock) <= maxBlock ? e.genderBlock : null,
             firstSeenBlock: e.firstSeenBlock,
           ),
     ],
@@ -552,16 +553,14 @@ class RecapCoordinator {
       }
     }
 
-    final memory = translationStore == null
+    final fullMemory = translationStore == null
         ? TranslationMemory()
-        : filterMemoryUpTo(
-            await translationStore.loadMemory(
-              book.id,
-              targetLang: targetLang,
-              parserVersion: book.parserVersion,
-            ),
-            memoryMaxBlock,
+        : await translationStore.loadMemory(
+            book.id,
+            targetLang: targetLang,
+            parserVersion: book.parserVersion,
           );
+    final memory = filterMemoryUpTo(fullMemory, memoryMaxBlock);
     final knownCharacters = memory.entities;
 
     final completedIndices = <int>[
@@ -711,7 +710,11 @@ class RecapCoordinator {
       final title = batch.length == 1
           ? last.title
           : '${first.title} – ${last.title}';
-      final subset = memory.selectPromptSubset(chapterText: combinedText);
+      final batchGens = chapterGeneration == null
+          ? const <int, int>{}
+          : {for (final item in batch) item.index: chapterGeneration(item.index)};
+      final batchMemory = filterMemoryUpTo(fullMemory, last.endBlock - 1);
+      final subset = batchMemory.selectPromptSubset(chapterText: combinedText);
       final resp = await engine.summarize(
         RecapRequest(
           sourceLang: book.language,
@@ -728,6 +731,9 @@ class RecapCoordinator {
       if (cancelled()) {
         throw const TranslationError('Recap cancelled', reason: TranslationErrorReason.cancelled);
       }
+      final staleBatch = chapterGeneration != null &&
+          batch.any((item) => chapterGeneration(item.index) != batchGens[item.index]);
+      if (staleBatch) continue;
       final summary = CachedChapterSummary(
         chapterIndex: last.index,
         startChapterIndex: first.index,
@@ -738,9 +744,7 @@ class RecapCoordinator {
         model: model,
         endBlock: last.endBlock,
         summary: resp.summary,
-        chapterGenerations: chapterGeneration == null
-            ? const {}
-            : {for (final item in batch) item.index: chapterGeneration(item.index)},
+        chapterGenerations: batchGens,
       );
       await store.saveChapterSummary(book.id, summary, cancelled: cancelled);
       cachedByStart[first.index] = summary;

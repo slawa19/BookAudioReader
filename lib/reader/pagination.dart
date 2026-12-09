@@ -104,6 +104,9 @@ class ChapterPagination extends ChangeNotifier {
 
   /// The end of the book is known from the page's own coordinates, without waiting for the next batch of computation.
   bool endsBook(BookPageLayout page) {
+    if (_bilingual && _translatedBlocks.containsKey(page.lastBlock) && page.fragments.last.secondary) {
+      return false;
+    }
     if (page.lastEnd != _primaryBlock(page.lastBlock).text.length) return false;
     for (var b = page.lastBlock + 1; b < _book.blocks.length; b++) {
       final blk = _primaryBlock(b);
@@ -151,7 +154,11 @@ class ChapterPagination extends ChangeNotifier {
   bool _visualEmpty(Block b) => b.kind == BlockKind.image || b.kind == BlockKind.separator;
   /// The number of the page the place (block, offset) is on, ordered by `(block, side, offset)`.
   int pageOf(int block, int offset, {bool? secondary}) {
-    final targetSide = (_bilingual && _translatedBlocks.containsKey(block) && secondary == true) ? 0 : 1;
+    final hasPair = _bilingual &&
+        _translatedBlocks.containsKey(block) &&
+        _book.blocks[block].isSpoken &&
+        _book.blocks[block].text.trim().isNotEmpty;
+    final targetSide = hasPair && secondary != false ? 0 : 1;
     var lo = 0;
     var hi = pages.length - 1;
     while (lo < hi) {

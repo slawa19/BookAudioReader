@@ -84,6 +84,7 @@ class ReaderScreenState extends State<ReaderScreen> {
   bool _translatingVisible = false;
   Object? _translationError;
   String? _inFlightVisibleKey;
+  int _inFlightVisibleSeq = 0;
   late ReadingPosition _anchor;
   ReadingPosition? _heldAfterClose;
   double _topInset = 0;
@@ -285,6 +286,17 @@ class ReaderScreenState extends State<ReaderScreen> {
     }
     if (!mounted || seq != _loadSeq || lang != _effectiveTargetLang()) return;
     if (s.library.bookViewMode(book.id) == ViewMode.original) return;
+    // Re-check every loaded chapter's generation right before committing (prevents stale pre-invalidation resurrection).
+    for (final c in gens.keys.toList()) {
+      if (tr.chapterGenerationOf(book.id, lang, c) != gens[c]) {
+        gens.remove(c);
+        final chRange = book.chapters[c];
+        for (var i = chRange.firstBlock; i < chRange.endBlock; i++) {
+          map.remove(i);
+          speechMap.remove(i);
+        }
+      }
+    }
     setState(() {
       _loadedTranslationLang = lang;
       _loadedChapterGens
@@ -331,6 +343,7 @@ class ReaderScreenState extends State<ReaderScreen> {
     final flightKey = '$lang::${book.chapterOf(blockIdx)}::$blockIdx';
     if (_inFlightVisibleKey == flightKey) return;
     _inFlightVisibleKey = flightKey;
+    final flightSeq = ++_inFlightVisibleSeq;
     if (mounted) {
       setState(() {
         _translatingVisible = true;
@@ -339,22 +352,26 @@ class ReaderScreenState extends State<ReaderScreen> {
     }
     try {
       await tr.ensureBlockTranslated(book, blockIdx, targetLang: lang, interactive: true);
-      if (mounted && _inFlightVisibleKey == flightKey) {
+      if (mounted && _inFlightVisibleSeq == flightSeq && _inFlightVisibleKey == flightKey) {
         final c = book.chapterOf(blockIdx);
         await _reloadSingleChapter(c, lang, tr.chapterGenerationOf(book.id, lang, c));
+        if (mounted && _inFlightVisibleSeq == flightSeq) {
+          unawaited(_ensureVisibleWindowTranslated());
+        }
       }
     } on TranslationError catch (e) {
       if (mounted &&
           e.reason != TranslationErrorReason.cancelled &&
+          _inFlightVisibleSeq == flightSeq &&
           _inFlightVisibleKey == flightKey) {
         setState(() => _translationError = e);
       }
     } catch (e) {
-      if (mounted && _inFlightVisibleKey == flightKey) {
+      if (mounted && _inFlightVisibleSeq == flightSeq && _inFlightVisibleKey == flightKey) {
         setState(() => _translationError = e);
       }
     } finally {
-      if (_inFlightVisibleKey == flightKey) {
+      if (_inFlightVisibleSeq == flightSeq && _inFlightVisibleKey == flightKey) {
         _inFlightVisibleKey = null;
         if (mounted) setState(() => _translatingVisible = false);
       }
@@ -389,6 +406,7 @@ class ReaderScreenState extends State<ReaderScreen> {
         _loadedTranslationLang.isNotEmpty && _loadedTranslationLang != currentLang;
     if (langChanged) {
       _loadSeq++;
+      _inFlightVisibleSeq++;
       _inFlightVisibleKey = null;
       _translatingVisible = false;
       _translationError = null;
@@ -461,7 +479,9 @@ class ReaderScreenState extends State<ReaderScreen> {
     if (reprChanged && visible != null) {
       _anchor = ReadingPosition(anchorBlock, 0);
     }
-    final side = follow ? _narrationSideForBilingual() : null;
+    final side = _selectedAt != null
+        ? _quoteSelection?.secondary
+        : (follow ? _narrationSideForBilingual() : null);
     final retain = !reprChanged &&
         held != null &&
         visible != null &&
@@ -502,9 +522,9 @@ class ReaderScreenState extends State<ReaderScreen> {
     );
     // Up to the held place — no more than the text of one previous page. The first suitable page
     // is shown at once, without an intermediate display of the page the voice has already left.
-    final retainSide = (_selectedAt == null && _pendingGoal == null && _heldAfterClose == null)
-        ? _narrationSideForBilingual()
-        : null;
+    final retainSide = _selectedAt != null
+        ? _quoteSelection?.secondary
+        : ((_pendingGoal == null && _heldAfterClose == null) ? _narrationSideForBilingual() : null);
     while (completeRetain && retain != null && next.findPage(retain.block, retain.offset, secondary: retainSide) == null && !next.isComplete) {
       next.advancePage();
     }
@@ -1400,7 +1420,33 @@ class ReaderScreenState extends State<ReaderScreen> {
   /// on at once: the "To reading place" button cannot exist after the start.
   void listen() {
     if (!_requireKey()) return;
-    final page = PageRange(_pagePosition, ReadingPosition(_current.lastBlock, _current.lastEnd));
+    final viewMode = s.library.bookViewMode(book.id);
+    final PageRange page;
+    if (viewMode == ViewMode.original) {
+      page = PageRange(_pagePosition, ReadingPosition(_current.lastBlock, _current.lastEnd), offsetInTranslation: false);
+    } else if (viewMode == ViewMode.translation) {
+      page = PageRange(
+        _pagePosition,
+        ReadingPosition(_current.lastBlock, _current.lastEnd),
+        offsetInTranslation: _translatedBlocks.containsKey(_current.firstBlock),
+      );
+    } else {
+      final primaryFrags = [
+        for (final f in _current.fragments)
+          if (!f.secondary && _translatedBlocks.containsKey(f.block)) f,
+      ];
+      page = primaryFrags.isNotEmpty
+          ? PageRange(
+              ReadingPosition(primaryFrags.first.block, primaryFrags.first.start),
+              ReadingPosition(primaryFrags.last.block, primaryFrags.last.end),
+              offsetInTranslation: true,
+            )
+          : PageRange(
+              ReadingPosition(_current.firstBlock, 0),
+              ReadingPosition(_current.lastBlock, 0),
+              offsetInTranslation: false,
+            );
+    }
     _following = true;
     narration.listen(book, page);
     _setPanels(false);

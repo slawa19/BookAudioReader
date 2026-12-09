@@ -149,16 +149,45 @@ bool _isExtend(int cp) {
 
 bool _isRegionalIndicator(int cp) => cp >= 0x1F1E6 && cp <= 0x1F1FF;
 
+int _hangulType(int cp) {
+  if ((cp >= 0x1100 && cp <= 0x115F) || (cp >= 0xA960 && cp <= 0xA97C)) return 1; // L
+  if ((cp >= 0x1160 && cp <= 0x11A7) || (cp >= 0xD7B0 && cp <= 0xD7C6)) return 2; // V
+  if ((cp >= 0x11A8 && cp <= 0x11FF) || (cp >= 0xD7CB && cp <= 0xD7FB)) return 3; // T
+  if (cp >= 0xAC00 && cp <= 0xD7A3) return (cp - 0xAC00) % 28 == 0 ? 4 : 5; // LV : LVT
+  return 0;
+}
+
+bool _isEmojiBase(int cp) =>
+    (cp >= 0x1F300 && cp <= 0x1FAFF) ||
+    (cp >= 0x2600 && cp <= 0x27BF) ||
+    (cp >= 0x2300 && cp <= 0x23FF) ||
+    cp == 0x203C ||
+    cp == 0x2049 ||
+    cp == 0x2122 ||
+    cp == 0x2139 ||
+    (cp >= 0x2194 && cp <= 0x21AA) ||
+    (cp >= 0x2B00 && cp <= 0x2BFF) ||
+    cp == 0x3030 ||
+    cp == 0x303D ||
+    cp == 0x3297 ||
+    cp == 0x3299 ||
+    cp == 0x00A9 ||
+    cp == 0x00AE;
+
 /// Returns ascending UTF-16 code unit start offsets for extended grapheme clusters in [text].
 List<int> graphemeClusterStarts(String text) {
   if (text.isEmpty) return const [];
   final starts = <int>[];
   var offset = 0;
   var prevCp = -1;
+  var prevHangul = 0;
   var oddRi = false;
+  var inEmojiZwj = false;
 
   for (final cp in text.runes) {
     final step = cp > 0xFFFF ? 2 : 1;
+    final hangul = _hangulType(cp);
+    final emojiBase = _isEmojiBase(cp);
     var breakHere = false;
     if (starts.isEmpty) {
       breakHere = true;
@@ -166,7 +195,11 @@ List<int> graphemeClusterStarts(String text) {
       breakHere = false;
     } else if (_isExtend(cp)) {
       breakHere = false;
-    } else if (prevCp == 0x200D) {
+    } else if (prevCp == 0x200D && inEmojiZwj && emojiBase) {
+      breakHere = false;
+    } else if ((prevHangul == 1 && (hangul == 1 || hangul == 2 || hangul == 4 || hangul == 5)) ||
+        ((prevHangul == 2 || prevHangul == 4) && (hangul == 2 || hangul == 3)) ||
+        ((prevHangul == 3 || prevHangul == 5) && hangul == 3)) {
       breakHere = false;
     } else if (_isRegionalIndicator(cp) && oddRi) {
       breakHere = false;
@@ -177,13 +210,20 @@ List<int> graphemeClusterStarts(String text) {
     if (breakHere) {
       starts.add(offset);
       oddRi = _isRegionalIndicator(cp);
-    } else if (_isRegionalIndicator(cp)) {
-      oddRi = !oddRi;
+      inEmojiZwj = emojiBase;
     } else {
-      oddRi = false;
+      oddRi = _isRegionalIndicator(cp) ? !oddRi : false;
+      if (cp == 0x200D) {
+        // Retain inEmojiZwj only if an emoji sequence preceded Extend* ZWJ.
+      } else if (emojiBase || _isExtend(cp)) {
+        inEmojiZwj = inEmojiZwj || emojiBase;
+      } else {
+        inEmojiZwj = false;
+      }
     }
 
     prevCp = cp;
+    prevHangul = hangul;
     offset += step;
   }
   return starts;

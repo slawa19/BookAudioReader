@@ -440,12 +440,13 @@ class FileLibrary extends Library {
     return book;
   }
 
-  static ReadingPosition _at(Book book, ReadingPosition pos) {
+  static ReadingPosition _at(Book book, ReadingPosition pos, {bool clampToOriginal = true}) {
     final block = pos.block.clamp(0, book.blocks.length - 1);
     final text = book.blocks[block].text;
+    final offset = clampToOriginal ? pos.offset.clamp(0, text.length) : (pos.offset < 0 ? 0 : pos.offset);
     return ReadingPosition(
       block,
-      pos.offset.clamp(0, text.length),
+      offset,
       charsBefore: book.charsBefore(block),
       anchorText: text.substring(0, text.length.clamp(0, 64)),
     );
@@ -514,7 +515,9 @@ class FileLibrary extends Library {
     double? fraction,
   }) {
     final book = _books[bookId]!;
-    final at = _at(book, position);
+    final clampOrig =
+        bookViewMode(bookId) == ViewMode.original && bookNarrationSource(bookId) == NarrationSource.original;
+    final at = _at(book, position, clampToOriginal: clampOrig);
     _stored[bookId]!.state['chapterTitle'] = chapterLabel(book, book.chapterOf(at.block));
     _change(bookId, 'position', at.toJson());
   }
@@ -523,7 +526,11 @@ class FileLibrary extends Library {
       _change(
         bookId,
         'listeningPosition',
-        _at(_books[bookId]!, position).toJson(),
+        _at(
+          _books[bookId]!,
+          position,
+          clampToOriginal: bookNarrationSource(bookId) == NarrationSource.original,
+        ).toJson(),
       );
   @override
   void setFinished(String bookId, bool finished) =>

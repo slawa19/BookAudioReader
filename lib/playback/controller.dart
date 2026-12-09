@@ -80,6 +80,8 @@ class FileNarrationController extends NarrationController {
   String _targetLang = '';
   int? _pendingTranslationBlock;
   int _pendingTranslationOffset = 0;
+  PageRange? _pendingListenPage;
+  ReadingPosition? _pendingListenSaved;
   Future<void>? _translationInFlight;
   bool _translationExhausted = false;
   ReadingPosition? _start, _position;
@@ -116,10 +118,18 @@ class FileNarrationController extends NarrationController {
   @override
   ReadingPosition? get sounding => _position;
   @override
-  double get blockProgress => _book == null || _position == null
-      ? 0
-      : _position!.offset /
-            math.max(1, _book!.blocks[_position!.block].text.length);
+  double get blockProgress {
+    final book = _book;
+    final pos = _position;
+    if (book == null || pos == null) return 0;
+    var blockLen = book.blocks[pos.block].text.length;
+    if (_narrationSource == NarrationSource.translation && _units.isNotEmpty && _cursor < _units.length) {
+      for (final m in _units[_cursor].speech.mappings) {
+        if (m.block == pos.block && m.blockEnd > blockLen) blockLen = m.blockEnd;
+      }
+    }
+    return (pos.offset / math.max(1, blockLen)).clamp(0.0, 1.0);
+  }
   @override
   ReadingPosition? get unitStart => _start;
   @override
@@ -182,12 +192,34 @@ class FileNarrationController extends NarrationController {
   void listen(Book book, PageRange page) {
     if (!settings.hasApiKey) return;
     _command();
-    _begin(book, listenStart(book, page, library.listeningPositionOf(book.id)), true);
+    final source = library.bookNarrationSource(book.id);
+    if (source == NarrationSource.translation && translator != null) {
+      final priorSaved = library.listeningPositionOf(book.id);
+      final at = page.offsetInTranslation ? page.start : ReadingPosition(page.start.block, 0);
+      _begin(
+        book,
+        at,
+        true,
+        listenPage: page.offsetInTranslation ? page : null,
+        listenSaved: page.offsetInTranslation ? priorSaved : null,
+      );
+      return;
+    }
+    final at = page.offsetInTranslation
+        ? ReadingPosition(page.start.block, 0)
+        : listenStart(book, page, library.listeningPositionOf(book.id));
+    _begin(book, at, true);
   }
 
   ReadingPosition _first(SpeechSegment s) =>
       ReadingPosition(s.mappings.first.block, s.mappings.first.blockStart);
-  void _begin(Book book, ReadingPosition at, bool intent) {
+  void _begin(
+    Book book,
+    ReadingPosition at,
+    bool intent, {
+    PageRange? listenPage,
+    ReadingPosition? listenSaved,
+  }) {
     if (_book?.id != book.id) {
       _sleepAlarm?.cancel();
       _sleep = null;
@@ -202,6 +234,8 @@ class FileNarrationController extends NarrationController {
     _profile = profileFor(book);
     _pendingTranslationBlock = null;
     _pendingTranslationOffset = 0;
+    _pendingListenPage = null;
+    _pendingListenSaved = null;
     _translationInFlight = null;
     _translationExhausted = false;
     _failure = null;
@@ -224,6 +258,8 @@ class FileNarrationController extends NarrationController {
       final initialOffset = spoken == at.block ? at.offset : 0;
       _pendingTranslationBlock = spoken;
       _pendingTranslationOffset = initialOffset;
+      _pendingListenPage = listenPage;
+      _pendingListenSaved = listenSaved;
       _start = _position = ReadingPosition(spoken, initialOffset);
       _state = intent ? NarrationState.preparing : NarrationState.paused;
       _save(listening: true);
@@ -291,6 +327,11 @@ class FileNarrationController extends NarrationController {
       var cursor = targetBlock;
       var cursorOffset = _pendingTranslationOffset;
       _pendingTranslationOffset = 0;
+      final listenPage = _pendingListenPage;
+      final listenSaved = _pendingListenSaved;
+      _pendingListenPage = null;
+      _pendingListenSaved = null;
+      var resolvedListen = listenPage == null;
       while (cursor < book.blocks.length) {
         final c = book.chapterOf(cursor);
         final ch = book.chapters[c];
@@ -325,6 +366,35 @@ class FileNarrationController extends NarrationController {
             if (_disposed || session != _session || !isActive) return;
             fetchedInChapter = true;
             continue;
+          }
+
+          if (!resolvedListen && listenPage != null) {
+            resolvedListen = true;
+            final startChBlocks = [
+              for (var i = 0; i < book.blocks.length; i++)
+                (i >= ch.firstBlock && i < ch.endBlock && isTranslatableBlock(book.blocks[i]) && (cached?.blocks.containsKey(i) ?? false))
+                    ? Block(
+                        index: book.blocks[i].index,
+                        kind: book.blocks[i].kind,
+                        text: cached!.blocks[i]!.speechText,
+                        imageId: book.blocks[i].imageId,
+                      )
+                    : book.blocks[i],
+            ];
+            final resolved = listenStartBlocks(startChBlocks, listenPage, listenSaved);
+            final spoken = spokenBlockFrom(book, resolved.block, forward: true) ?? resolved.block;
+            final oldCursor = cursor;
+            cursor = spoken;
+            cursorOffset = spoken == resolved.block ? resolved.offset : 0;
+            _start = _position = ReadingPosition(cursor, cursorOffset);
+            _save(listening: true);
+            if (cursor != oldCursor) {
+              // Recalculate chapter / missing boundary if listenStartBlocks advanced to another block.
+              if (book.chapterOf(cursor) != c) {
+                break;
+              }
+              continue;
+            }
           }
 
           // Anchor segmentation at chapter start (or earliest contiguous ready prefix)
@@ -386,14 +456,21 @@ class FileNarrationController extends NarrationController {
           final openTrailing = prefixEnd < ch.endBlock && _hasOpenTrailingGroup(prefixBlocks, canonical);
           if (openTrailing && eligible.length == 1 && firstMissing >= 0 && !fetchedInChapter) {
             // Only an open short-block group remains before an untranslated boundary:
-            // translate the next window first so it can join its canonical group.
-            cached = await trCoord.ensureBlockTranslated(
-              book,
-              firstMissing,
-              targetLang: lang,
-              interactive: true,
-            );
-            if (_disposed || session != _session || !isActive) return;
+            // translate the next window first so it can join its canonical group,
+            // flushing the cached trailing group if extending fails.
+            try {
+              cached = await trCoord.ensureBlockTranslated(
+                book,
+                firstMissing,
+                targetLang: lang,
+                interactive: true,
+              );
+              if (_disposed || session != _session || !isActive) return;
+            } on TranslationError catch (e) {
+              if (e.reason == TranslationErrorReason.cancelled || _disposed || session != _session || !isActive) {
+                rethrow;
+              }
+            }
             fetchedInChapter = true;
             continue;
           }
@@ -455,7 +532,6 @@ class FileNarrationController extends NarrationController {
       e.message,
       reason: switch (e.reason) {
         TranslationErrorReason.paymentRequired => TtsErrorReason.paymentRequired,
-        TranslationErrorReason.modelNotFound => TtsErrorReason.modelNotFound,
         TranslationErrorReason.invalidKey => TtsErrorReason.invalidKey,
         _ => TtsErrorReason.other,
       },
@@ -1024,6 +1100,10 @@ class FileNarrationController extends NarrationController {
     _sleepAlarm?.cancel();
     _sleep = null;
     _intent = false;
+    _pendingTranslationBlock = null;
+    _pendingTranslationOffset = 0;
+    _pendingListenPage = null;
+    _pendingListenSaved = null;
     _state = NarrationState.idle;
     _reason = null;
     _error = null;

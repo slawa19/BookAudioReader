@@ -1,6 +1,6 @@
 # Spec 006. Translation reliability, universal validation, script-agnostic layout/playback sync, and translation UI fixes
 
-Status: Approved for Implementation (2026-12-09; passed Gate 1 blind dual review by OpenAI Codex Astra and Antigravity Gemini Pro; owner decisions D2 & D7 recorded).
+Status: Implemented & Gate 2 Passed (2026-12-09; Stages 1–4 complete; passed Gate 2 dual independent read-only review by OpenAI Codex Astra and Antigravity Gemini Pro).
 
 ---
 
@@ -172,3 +172,4 @@ Triggered by an owner phone test translating a Russian book to Polish in Bilingu
 - **2026-12-09 (rev 1):** Initial Spec 006 draft created from dual read-only code & architecture review (Codex Astra + Antigravity Gemini Pro) at commit `3d49c2e`.
 - **2026-12-09 (rev 2):** Recorded owner decisions: rejected language-specific numeric validation fitting in favor of universal script-agnostic validation + added universality audit findings (`F-21`..`F-24`: `cjkPair` removal, UAX #9 RTL/LTR direction detection, spaceless & non-ASCII sentence/word boundaries, emoji-only ZWJ & Cyrillic-only `U+0301` stripping) for Japanese/Arabic/any-script readiness; approved Q2 Option A (in-place global language picker from `文A` sheet).
 - **2026-12-09 (rev 3 — Gate 1 passed):** Incorporated verified blind dual-review amendments from Codex Astra and Antigravity Gemini Pro: ratio checks warning-only (operational runaway cap only), sequential `[[N_k]]` markers & preservation of literal `<name>` + `F♯`, detached non-blocking lookahead, non-deadlocking generation-stamped `retranslateChapter` + download invalidation, canonical chapter-origin playback segmentation + mid-group resume, side-qualified `(block, side, offset)` Bilingual pagination & bidirectional clamping, paragraph-level UAX #9 direction & script-class `wordRangeAt`, and rewind-safe per-chapter recap boundaries.
+- **2026-12-09 (rev 4 — Stages 1–4 & Gate 2 passed):** Implemented Stages 1–4 (`R1`–`R19`) across pure-Dart translation/bidi/recap engines, playback controller/downloads/quotes, pagination, and 5-language UI. Completed mandatory Gate 2 dual independent read-only review ([CODEX_REVIEW_006_2026-12-09.md](../reviews/CODEX_REVIEW_006_2026-12-09.md)); landed 16 verified fixes with regression tests (and documented 1 intentional-contract rejection for `PlayerPort` / `segmentsFrom`), ready for release APK build and phone verification.

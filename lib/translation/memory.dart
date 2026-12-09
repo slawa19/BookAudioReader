@@ -55,12 +55,14 @@ class TranslationMemory {
       final idx = entityIndex[key];
       if (idx == null) {
         final cleanedAliases = [for (final a in incoming.aliases) if (a.trim().isNotEmpty) a.trim()];
+        final incomingGender = incoming.genderNote.trim();
         final entry = EntityEntry(
           source: incoming.source.trim(),
           target: incoming.target.trim(),
           aliases: cleanedAliases,
           aliasBlocks: {for (final a in cleanedAliases) a: firstSeenBlock},
-          genderNote: incoming.genderNote.trim(),
+          genderNote: incomingGender,
+          genderBlock: incomingGender.isEmpty ? null : firstSeenBlock,
           firstSeenBlock: firstSeenBlock,
         );
         entityIndex[key] = entities.length;
@@ -80,9 +82,10 @@ class TranslationMemory {
         }
         final incomingGender = incoming.genderNote.trim();
         final nextTarget = superseded ? incoming.target.trim() : cur.target;
-        final nextGender = (cur.genderNote.isEmpty || (superseded && incomingGender.isNotEmpty))
-            ? incomingGender
-            : cur.genderNote;
+        final updatedGender = cur.genderNote.isEmpty && incomingGender.isNotEmpty;
+        final replacedGender = superseded && incomingGender.isNotEmpty;
+        final nextGender = (updatedGender || replacedGender) ? incomingGender : cur.genderNote;
+        final nextGenderBlock = (updatedGender || replacedGender) ? firstSeenBlock : cur.genderBlock;
         if (mergedAliases.length != cur.aliases.length ||
             nextGender != cur.genderNote ||
             nextTarget != cur.target) {
@@ -92,6 +95,7 @@ class TranslationMemory {
             aliases: mergedAliases.toList(),
             aliasBlocks: nextAliasBlocks,
             genderNote: nextGender,
+            genderBlock: nextGenderBlock,
             firstSeenBlock: cur.firstSeenBlock,
           );
           entities[idx] = updated;
@@ -203,10 +207,11 @@ class TranslationMemory {
     entities.removeWhere((e) => inRange(e.firstSeenBlock));
     for (var i = 0; i < entities.length; i++) {
       final e = entities[i];
-      if (e.aliasBlocks.isEmpty) continue;
+      final clearGender = e.genderNote.isNotEmpty && e.genderBlock != null && inRange(e.genderBlock!);
+      if (e.aliasBlocks.isEmpty && !clearGender) continue;
       final keptAliases = <String>[];
       final keptBlocks = <String, int>{};
-      var changed = false;
+      var changed = clearGender;
       for (final a in e.aliases) {
         final b = e.aliasBlocks[a];
         if (b != null && inRange(b)) {
@@ -222,7 +227,8 @@ class TranslationMemory {
           target: e.target,
           aliases: keptAliases,
           aliasBlocks: keptBlocks,
-          genderNote: e.genderNote,
+          genderNote: clearGender ? '' : e.genderNote,
+          genderBlock: clearGender ? null : e.genderBlock,
           firstSeenBlock: e.firstSeenBlock,
         );
       }

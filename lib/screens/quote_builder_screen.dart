@@ -248,11 +248,11 @@ class _QuoteBuilderScreenState extends State<QuoteBuilderScreen> {
     final firstCh = book.chapterOf(_origSpan.startBlock);
     final lastCh = book.chapterOf(_origSpan.endBlock);
     if (e.chapterIndex >= firstCh && e.chapterIndex <= lastCh) {
-      unawaited(_refreshQuoteChapterFromStore(e.chapterIndex, e.targetLang));
+      unawaited(_refreshQuoteChapterFromStore(e.chapterIndex, e.targetLang, e.generation));
     }
   }
 
-  Future<void> _refreshQuoteChapterFromStore(int chapterIndex, String lang) async {
+  Future<void> _refreshQuoteChapterFromStore(int chapterIndex, String lang, int eventGen) async {
     final tr = s.translator;
     if (tr == null || !mounted) return;
     final ch = await tr.store.loadChapter(
@@ -262,6 +262,7 @@ class _QuoteBuilderScreenState extends State<QuoteBuilderScreen> {
       parserVersion: book.parserVersion,
     );
     if (!mounted || ch == null || lang != _resolvedLang(context)) return;
+    if (tr.chapterGenerationOf(book.id, lang, chapterIndex) != eventGen) return;
     setState(() {
       for (final entry in ch.blocks.entries) {
         final orig = book.blocks[entry.key];
@@ -780,20 +781,33 @@ class _QuoteBuilderScreenState extends State<QuoteBuilderScreen> {
       ),
     );
     if (!mounted || result == null) return;
+    if (!result.primaryChanged && !result.secondaryChanged) return;
     setState(() {
       if (_primaryUseTranslation) {
-        _transSpan = extractQuoteText(book, result.primary, translatedBlocks: activeTranslations).clampedSpan;
-        if (_bilingual && result.secondary != null) {
+        if (result.secondaryChanged && result.secondary != null && !result.primaryChanged) {
           _origSpan = extractQuoteText(book, result.secondary!).clampedSpan;
           _customSecondarySpan = _origSpan;
+          _transSpan = _isRangeTranslated(_origSpan) ? _deriveTranslatedFromOriginal(_origSpan) : null;
         } else {
-          _origSpan = _deriveOriginalFromTranslated(_transSpan!);
-          _customSecondarySpan = null;
+          _transSpan = extractQuoteText(book, result.primary, translatedBlocks: activeTranslations).clampedSpan;
+          if (_bilingual && result.secondaryChanged && result.secondary != null) {
+            _origSpan = extractQuoteText(book, result.secondary!).clampedSpan;
+            _customSecondarySpan = _origSpan;
+          } else {
+            _origSpan = _deriveOriginalFromTranslated(_transSpan!);
+            _customSecondarySpan = null;
+          }
         }
       } else {
-        _origSpan = extractQuoteText(book, result.primary).clampedSpan;
-        _transSpan = _isRangeTranslated(_origSpan) ? _deriveTranslatedFromOriginal(_origSpan) : null;
-        _customSecondarySpan = null;
+        if (result.secondaryChanged && result.secondary != null && !result.primaryChanged && _isRangeTranslated(result.secondary!)) {
+          _transSpan = extractQuoteText(book, result.secondary!, translatedBlocks: _translatedBlocks).clampedSpan;
+          _origSpan = _deriveOriginalFromTranslated(_transSpan!);
+          _customSecondarySpan = null;
+        } else {
+          _origSpan = extractQuoteText(book, result.primary).clampedSpan;
+          _transSpan = _isRangeTranslated(_origSpan) ? _deriveTranslatedFromOriginal(_origSpan) : null;
+          _customSecondarySpan = null;
+        }
       }
       _manualFontSize = null;
     });

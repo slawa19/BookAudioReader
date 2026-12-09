@@ -11,6 +11,7 @@ class EntityEntry {
     this.aliases = const [],
     this.aliasBlocks = const {},
     this.genderNote = '',
+    this.genderBlock,
     required this.firstSeenBlock,
   });
 
@@ -19,6 +20,7 @@ class EntityEntry {
   final List<String> aliases;
   final Map<String, int> aliasBlocks;
   final String genderNote;
+  final int? genderBlock;
   final int firstSeenBlock;
 
   Map<String, Object?> toJson() => {
@@ -27,6 +29,7 @@ class EntityEntry {
     'aliases': aliases,
     if (aliasBlocks.isNotEmpty) 'aliasBlocks': aliasBlocks,
     'genderNote': genderNote,
+    if (genderBlock != null) 'genderBlock': genderBlock,
     'firstSeenBlock': firstSeenBlock,
   };
 
@@ -40,6 +43,7 @@ class EntityEntry {
           ? const {}
           : {for (final e in rawAliasBlocks.entries) '${e.key}': (e.value! as num).toInt()},
       genderNote: json['genderNote'] as String? ?? '',
+      genderBlock: (json['genderBlock'] as num?)?.toInt(),
       firstSeenBlock: json['firstSeenBlock'] as int? ?? 0,
     );
   }

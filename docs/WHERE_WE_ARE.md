@@ -24,6 +24,15 @@ The repository was created on 2026-11-14. Spec 001 (the first version) is being 
 
 **Spec 004 (2026-12-08, branch `feat/004-translation-recap-quotes`):** Stages 0–3 are implemented, passed Gate 2 dual independent review (OpenAI Codex Astra and Antigravity Gemini Pro; findings landed in [reviews/CODEX_REVIEW_004_2026-12-08.md](reviews/CODEX_REVIEW_004_2026-12-08.md)), and passed both fake-build (`ab37a27`) and full signed-release live-Gemini `adb` E2E verification on `SM-S948B` (Android 17, `versionCode=3`) using a disposable 3-chapter FB2 test book (subsequently deleted from the phone; December meter delta `0,05 $` → `0,06 $`, ≈ `$0.01 USD`; clean `logcat`). Spec 005 (monetization, subscriptions, RevenueCat, wallet/limits) is not yet implemented; owner registrations/prerequisites live in [SPEC_005_SETUP_GUIDE_RU.md](SPEC_005_SETUP_GUIDE_RU.md).
 
+| Spec 006 stage (`feat/006-translation-hardening`) | Written | Verified on the phone | Accepted by the owner |
+|---|---|---|---|
+| 1. Universal validation, markup, prompt contract & coordinator reliability (`R1`–`R6`) | yes | pending APK install/check | pending |
+| 2. Language/generation isolation, retranslation sync, playback & spend (`R7`–`R13`) | yes | pending APK install/check | pending |
+| 3. Script-agnostic Bidi pagination, selection & symmetric quotes (`R14`–`R16`) | yes | pending APK install/check | pending |
+| 4. `文A` sheet UX, in-place global language picker, localized errors, voice probe & rewind-safe Recap (`R17`–`R19`) | yes | pending APK install/check | pending |
+
+**Spec 006 (2026-12-09, branch `feat/006-translation-hardening`):** Stages 1–4 implemented, passed Gate 1 blind dual review and Gate 2 dual independent read-only review ([reviews/CODEX_REVIEW_006_2026-12-09.md](reviews/CODEX_REVIEW_006_2026-12-09.md)), with universal non-European script/Bidi hardening (`ar`/`ja`/Indic), canonical playback/download segmentation, typed localized errors, and in-place global target language picker (`D7`).
+
 External code review was done for stages 1 and 2, for the "jumps and TXT" batch, for the reading screen and for the
 architecture as a whole; the findings have been landed ([reviews/](reviews/)), the rework after the architecture
 review is spec 002, merged. The full phone check of 2026-11-16 found two defects — the notification after listening

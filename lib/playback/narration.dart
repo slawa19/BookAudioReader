@@ -34,10 +34,11 @@ class NarrationError {
 /// The visible page: from [start] (inclusive) to [end] (exclusive) — a block and an offset.
 @immutable
 class PageRange {
-  const PageRange(this.start, this.end);
+  const PageRange(this.start, this.end, {this.offsetInTranslation = false});
 
   final ReadingPosition start;
   final ReadingPosition end;
+  final bool offsetInTranslation;
 
   static bool _le(ReadingPosition a, ReadingPosition b) => a.block < b.block || (a.block == b.block && a.offset <= b.offset);
 
@@ -45,19 +46,23 @@ class PageRange {
 }
 
 /// The saved place on the page, the first sentence starting on it, or the start of the current one.
-ReadingPosition listenStart(Book book, PageRange page, ReadingPosition? saved) {
+/// Resolves against [blocks] (original or translated speech blocks matching the visible coordinates).
+ReadingPosition listenStartBlocks(List<Block> blocks, PageRange page, ReadingPosition? saved) {
   if (saved != null && page.contains(saved)) return saved;
-  for (var i = page.start.block; i <= page.end.block && i < book.blocks.length; i++) {
-    final block = book.blocks[i];
+  for (var i = page.start.block; i <= page.end.block && i < blocks.length; i++) {
+    final block = blocks[i];
     if (!block.isSpoken) continue;
     for (final offset in blockSentenceStarts(block)) {
       final position = ReadingPosition(i, offset);
       if (page.contains(position)) return position;
     }
   }
-  final block = book.blocks[page.start.block];
+  final block = blocks[page.start.block];
   return ReadingPosition(block.index, blockSentenceStartAt(block, page.start.offset));
 }
+
+ReadingPosition listenStart(Book book, PageRange page, ReadingPosition? saved) =>
+    listenStartBlocks(book.blocks, page, saved);
 
 /// The same text suitability rules as in synthesis, including footnotes and blocks of nothing but marks.
 int? spokenBlockFrom(Book book, int from, {required bool forward}) {

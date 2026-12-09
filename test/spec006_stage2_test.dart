@@ -168,7 +168,11 @@ void main() {
       const offsetInSecondSentence = 45;
       c.listen(
         book,
-        const PageRange(ReadingPosition(0, offsetInSecondSentence), ReadingPosition(0, offsetInSecondSentence)),
+        const PageRange(
+          ReadingPosition(0, offsetInSecondSentence),
+          ReadingPosition(0, offsetInSecondSentence),
+          offsetInTranslation: true,
+        ),
       );
       await until(() => h.engine.calls.length > callsBeforeOffset, 'mid-block offset starts from second sentence');
       expect(h.engine.calls[callsBeforeOffset].text, startsWith('Second translated sentence.'));
@@ -255,10 +259,12 @@ void main() {
       addTearDown(() => root.deleteSync(recursive: true));
       final store = FileTranslationStore(root);
 
+      var ch1Pass = 0;
       final engine = FakeTranslationEngine(
         manual: true,
         onTranslate: (req) {
           final id = req.blocks.first.id;
+          if (id == 1) ch1Pass++;
           return TranslationResponse(
             blocks: {for (final b in req.blocks) b.id: 'TR($id): ${b.text}'},
             memoryDelta: id == 0
@@ -273,6 +279,8 @@ void main() {
                       ),
                     ],
                   )
+                : ch1Pass > 1
+                ? const TranslationMemoryDelta()
                 : TranslationMemoryDelta(
                     entities: [
                       EntityEntry(
@@ -331,17 +339,23 @@ void main() {
       final retransFuture = tr.retranslateChapter(book, 1, targetLang: 'ru');
       await until(() => events.any((e) => e.chapterIndex == 1 && e.invalidated), 'emits invalidated event');
       expect(tr.chapterGenerationOf(book.id, 'ru', 1), greaterThan(genBefore));
+      // Before replacement commits, existing glossary canon is STILL preserved on disk (so cancel/failure never loses it).
       mem = await store.loadMemory(book.id, targetLang: 'ru', parserVersion: book.parserVersion);
-      expect(mem.entities.any((e) => e.source == 'Beta'), isFalse);
-      expect(mem.entities.firstWhere((e) => e.source == 'Alpha').aliases, ['А']);
-      expect(mem.terms.any((t) => t.source == 'Wave'), isFalse);
+      expect(mem.entities.any((e) => e.source == 'Beta'), isTrue);
+      expect(mem.entities.firstWhere((e) => e.source == 'Alpha').aliases, containsAll(['А', 'ВторойПсевдоним']));
+      expect(mem.terms.firstWhere((t) => t.source == 'Wave').contrastWith, contains('Wind'));
 
       // While window 0 of chapter 1 is running, enqueue an interactive read on ch 0:
-      // once window 0 completes and releases _serialize, ch 0 read completes BEFORE window 1!
+      // once window 0 completes and releases _serialize, ch 0 read completes BEFORE window 1,
+      // and stale chapter-1 canon is purged atomically on replacement commit!
       await until(() => engine.calls.length >= 4);
       final ch0Interactive = tr.ensureBlockTranslated(book, 0, targetLang: 'ru', prefetchNextWindow: false, interactive: true);
       engine.calls[3].release();
       await ch0Interactive;
+      mem = await store.loadMemory(book.id, targetLang: 'ru', parserVersion: book.parserVersion);
+      expect(mem.entities.any((e) => e.source == 'Beta'), isFalse);
+      expect(mem.entities.firstWhere((e) => e.source == 'Alpha').aliases, ['А']);
+      expect(mem.terms.any((t) => t.source == 'Wave'), isFalse);
       await until(() => engine.calls.length >= 5);
       engine.calls[4].release();
       await retransFuture;
@@ -602,6 +616,219 @@ void main() {
           .map((e) => (e.widget as RichText).text.toPlainText())
           .join('\n');
       expect(rendered, contains('[de] Original visible paragraph.'));
+    });
+
+    test('Gate 2 [P0]: restartSession immediately after cancelBook does not coalesce onto dead flight', () async {
+      final h = await PlaybackHarness.create(playbackBook([['First block sentence.']]));
+      h.settings.language = 'en';
+      h.settings.translationLanguage = 'ru';
+      h.library.setBookViewMode(h.book.id, ViewMode.translation);
+
+      final trEngine = FakeTranslationEngine(
+        manual: true,
+        onTranslate: (req) => TranslationResponse(blocks: {for (final b in req.blocks) b.id: 'Перевод.'}),
+      );
+      final translator = TranslationCoordinator(engine: trEngine, store: FileTranslationStore(h.root));
+      final c = FileNarrationController(
+        library: h.library,
+        settings: h.settings,
+        queue: h.queue,
+        player: h.player,
+        sampler: FileVoiceSampler(queue: h.queue, player: FakePlayer(clock: h.clock)),
+        clock: h.clock,
+        translator: translator,
+        translationLanguage: () => 'ru',
+      );
+      addTearDown(() {
+        c.dispose();
+        translator.dispose();
+      });
+
+      c.readFrom(h.book, 0);
+      await until(() => trEngine.calls.isNotEmpty);
+      expect(c.state, NarrationState.preparing);
+
+      // Change voice (same targetLang!) while translation is preparing -> restartSession calls cancelBook & ensures synchronously.
+      h.settings.voice = allVoices.last.name;
+      c.restartSession();
+      await until(() => trEngine.calls.length >= 2, 'second translation call starts for new session');
+      trEngine.calls[0].release();
+      trEngine.calls[1].release();
+      await until(() => h.engine.calls.isNotEmpty, 'TTS synthesis starts for restarted session');
+      expect(h.engine.calls.single.text, 'Перевод.');
+      c.close();
+    });
+
+    test('Gate 2 [P1]: next-window failure still flushes cached trailing short group and suspend exits retry loop cleanly', () async {
+      // 1. Trailing short group fallback when next window fails safety.
+      final h = await PlaybackHarness.create(
+        playbackBook(
+          [
+            ['Short one.', 'Short two.', 'Next failing block.'],
+          ],
+          kind: BlockKind.paragraph,
+        ),
+      );
+      h.settings.language = 'en';
+      h.settings.translationLanguage = 'ru';
+      h.library.setBookViewMode(h.book.id, ViewMode.translation);
+      final store = FileTranslationStore(h.root);
+      await store.commitWindow(
+        bookId: h.book.id,
+        chapterIndex: 0,
+        parserVersion: h.book.parserVersion,
+        targetLang: 'ru',
+        translatorVersion: 1,
+        model: defaultTranslationModel,
+        newBlocks: const {
+          0: TranslatedBlock(index: 0, displayText: 'Короткий 1.', speechText: 'Короткий 1.'),
+          1: TranslatedBlock(index: 1, displayText: 'Короткий 2.', speechText: 'Короткий 2.'),
+        },
+        memory: TranslationMemory(),
+      );
+      final failTr = FakeTranslationEngine()
+        ..enqueueError(const TranslationError('Blocked block 2', reason: TranslationErrorReason.safety))
+        ..enqueueError(const TranslationError('Blocked block 2', reason: TranslationErrorReason.safety));
+      final tr = TranslationCoordinator(engine: failTr, store: store, wait: (_) async {});
+      final c = FileNarrationController(
+        library: h.library,
+        settings: h.settings,
+        queue: h.queue,
+        player: h.player,
+        sampler: FileVoiceSampler(queue: h.queue, player: FakePlayer(clock: h.clock)),
+        clock: h.clock,
+        translator: tr,
+        translationLanguage: () => 'ru',
+      );
+      addTearDown(() {
+        c.dispose();
+        tr.dispose();
+      });
+      c.readFrom(h.book, 0);
+      await until(() => h.engine.calls.isNotEmpty, 'flushes cached trailing short group despite next-window failure');
+      expect(h.engine.calls.single.text, contains('Короткий 1.'));
+      await h.release(0);
+      h.clock.advance(const Duration(seconds: 10));
+      await until(() => c.state == NarrationState.stopped, 'stops at failed boundary only after tail plays');
+      expect(c.stopReason, StopReason.error);
+      expect(c.error?.translationReason, TranslationErrorReason.safety);
+
+      // 2. Backgrounding FileChapterDownloads during backoff retry exits cleanly and yields _serialize immediately.
+      final bigPara = 'Sentence. ' * 250;
+      final dlBookSrc = playbackBook([[bigPara, bigPara]], kind: BlockKind.paragraph);
+      final h2 = await PlaybackHarness.create(dlBookSrc);
+      final dlTrEngine = FakeTranslationEngine(manual: true)
+        ..enqueueError(const TemporaryTranslationError('429', statusCode: 429));
+      final dlTr = TranslationCoordinator(
+        engine: dlTrEngine,
+        store: FileTranslationStore(h2.root),
+        wait: (_) => Future<void>.delayed(const Duration(seconds: 30)),
+      );
+      addTearDown(dlTr.dispose);
+      final dl = FileChapterDownloads(
+        queue: h2.queue,
+        tariffs: Tariffs(today: h2.clock.now),
+        bookFor: (_) => h2.book,
+        screenAwake: FakeScreenAwake(),
+        translator: dlTr,
+        translationLanguage: () => 'ru',
+      );
+      addTearDown(dl.dispose);
+      h2.library.setBookViewMode(h2.book.id, ViewMode.translation);
+      h2.settings.translationLanguage = 'ru';
+      dl.start(h2.book, 0, h2.profile);
+      await until(() => dlTrEngine.calls.isNotEmpty);
+      dlTrEngine.calls[0].release();
+      await ioSettled();
+
+      // Background during retry wait: must release _serialize immediately for interactive translation!
+      dl.setForeground(false);
+      final fgInteractive = dlTr.ensureBlockTranslated(h2.book, 1, targetLang: 'ru', prefetchNextWindow: false, interactive: true);
+      await until(() => dlTrEngine.calls.length >= 2);
+      dlTrEngine.calls[1].release();
+      await fgInteractive;
+      expect(dl.task?.status, DownloadStatus.running);
+      dl.stop();
+    });
+
+    test('Gate 2 [P1/P2]: cross-representation listenStart uses (block, 0), translated listenStart matches long offset, and dispose rejects post-dispose retries', () async {
+      final source = Book(
+        id: 'listen-xrepr',
+        title: 'Title',
+        author: 'A',
+        language: 'en',
+        chapters: const [Chapter(title: 'C1', level: 1, firstBlock: 0, blockCount: 1)],
+        blocks: const [Block(index: 0, kind: BlockKind.paragraph, text: 'Tiny orig.')],
+        notes: const {},
+      );
+      final h = await PlaybackHarness.create(source);
+      h.settings.language = 'en';
+      h.settings.translationLanguage = 'ru';
+      h.library.setBookViewMode(h.book.id, ViewMode.translation);
+      final store = FileTranslationStore(h.root);
+      await store.commitWindow(
+        bookId: h.book.id,
+        chapterIndex: 0,
+        parserVersion: h.book.parserVersion,
+        targetLang: 'ru',
+        translatorVersion: 1,
+        model: defaultTranslationModel,
+        newBlocks: const {
+          0: TranslatedBlock(
+            index: 0,
+            displayText: 'Первое длинное предложение перевода. Второе предложение перевода.',
+            speechText: 'Первое длинное предложение перевода. Второе предложение перевода.',
+          ),
+        },
+        memory: TranslationMemory(),
+      );
+      final trEngine = FakeTranslationEngine();
+      final tr = TranslationCoordinator(engine: trEngine, store: store);
+      final c = FileNarrationController(
+        library: h.library,
+        settings: h.settings,
+        queue: h.queue,
+        player: h.player,
+        sampler: FileVoiceSampler(queue: h.queue, player: FakePlayer(clock: h.clock)),
+        clock: h.clock,
+        translator: tr,
+        translationLanguage: () => 'ru',
+      );
+      addTearDown(c.dispose);
+
+      // 1. Cross-representation (offsetInTranslation: false) resets offset cleanly to (0, 0).
+      c.listen(h.book, const PageRange(ReadingPosition(0, 6), ReadingPosition(0, 10), offsetInTranslation: false));
+      await until(() => h.engine.calls.isNotEmpty);
+      expect(h.engine.calls.last.text, startsWith('Первое длинное'));
+      await h.release(0);
+      c.close();
+
+      // 2. Translated Page 2 (offsetInTranslation: true, offset > origLen=10) aligns cleanly to second translated sentence!
+      final callsBefore = h.engine.calls.length;
+      c.listen(h.book, const PageRange(ReadingPosition(0, 35), ReadingPosition(0, 60), offsetInTranslation: true));
+      await until(() => h.engine.calls.length > callsBefore);
+      expect(h.engine.calls.last.text, 'Второе предложение перевода.');
+      c.close();
+
+      // 3. TranslationCoordinator.dispose rejects queued backoff retry cleanly without calling engine again.
+      final retryEngine = FakeTranslationEngine(manual: true)
+        ..enqueueError(const TemporaryTranslationError('503', statusCode: 503));
+      final disposedTr = TranslationCoordinator(
+        engine: retryEngine,
+        store: MemoryTranslationStore(),
+        wait: (_) => Future<void>.delayed(const Duration(seconds: 30)),
+      );
+      final fut = disposedTr.ensureBlockTranslated(h.book, 0, targetLang: 'de', prefetchNextWindow: false);
+      await until(() => retryEngine.calls.isNotEmpty);
+      retryEngine.calls[0].release();
+      await ioSettled();
+      disposedTr.dispose();
+      await expectLater(
+        fut,
+        throwsA(isA<TranslationError>().having((e) => e.reason, 'reason', TranslationErrorReason.cancelled)),
+      );
+      expect(retryEngine.calls, hasLength(1));
+      tr.dispose();
     });
   });
 }

@@ -72,6 +72,7 @@ class TranslationCoordinator {
   final Map<String, Future<TranslatedNote>> _inFlightNotes = {};
   final StreamController<ChapterUpdateEvent> _chapterUpdates =
       StreamController<ChapterUpdateEvent>.broadcast();
+  bool _disposed = false;
 
   Stream<ChapterUpdateEvent> get onChapterUpdated => _chapterUpdates.stream;
 
@@ -80,12 +81,8 @@ class TranslationCoordinator {
       _activePrefetches.isEmpty ? Future.value() : Future.wait(_activePrefetches.toList());
 
   void dispose() {
-    for (final c in _cancelSignals.values) {
-      if (!c.isCompleted) c.complete();
-    }
-    for (final c in _prefetchCancelSignals.values) {
-      if (!c.isCompleted) c.complete();
-    }
+    _disposed = true;
+    cancelAll();
     _cancelSignals.clear();
     _prefetchCancelSignals.clear();
     _chapterUpdates.close();
@@ -124,6 +121,7 @@ class TranslationCoordinator {
     String? chGenKey,
     int? expectedChGen,
   }) =>
+      _disposed ||
       _deletedBooks.contains(bookId) ||
       _generationOf(bookId) != expectedGeneration ||
       (prefetchKey != null && expectedPrefetchGen != null && _prefetchGenOf(prefetchKey) != expectedPrefetchGen) ||
@@ -196,14 +194,18 @@ class TranslationCoordinator {
   }) {
     final chapterIndex = book.chapterOf(blockIndex);
     final gen = _generationOf(book.id);
+    final chGenKey = _chGenKey(book.id, targetLang, chapterIndex);
+    final chGen = chapterGenerationOf(book.id, targetLang, chapterIndex);
     // Foreground demand pre-empts any stalled background lookahead prefetch on this lane.
     _yieldPrefetch(book.id, targetLang);
-    final coalesceKey = '${book.id}::$targetLang::$chapterIndex::$blockIndex::$prefetchNextWindow';
+    final coalesceKey =
+        '${book.id}::$targetLang::$gen::$chGen::$chapterIndex::$blockIndex::$prefetchNextWindow::$interactive';
     final existingFlight = _inFlightChapters[coalesceKey];
     if (existingFlight != null) return existingFlight;
 
-    final future = _serialize('${book.id}::$targetLang', () async {
-      if (_isCancelled(book.id, gen)) {
+    late final Future<ChapterTranslation> future;
+    future = _serialize('${book.id}::$targetLang', () async {
+      if (_isCancelled(book.id, gen, chGenKey: chGenKey, expectedChGen: chGen)) {
         throw const TranslationError('Translation cancelled', reason: TranslationErrorReason.cancelled);
       }
       return _translateWindowAndPrefetch(
@@ -212,11 +214,15 @@ class TranslationCoordinator {
         targetBlockIndex: blockIndex,
         targetLang: targetLang,
         expectedGen: gen,
+        chGenKey: chGenKey,
+        expectedChGen: chGen,
         prefetchNextWindow: prefetchNextWindow,
         interactive: interactive,
       );
     }).whenComplete(() {
-      _inFlightChapters.remove(coalesceKey);
+      if (identical(_inFlightChapters[coalesceKey], future)) {
+        _inFlightChapters.remove(coalesceKey);
+      }
     });
 
     _inFlightChapters[coalesceKey] = future;
@@ -225,12 +231,13 @@ class TranslationCoordinator {
 
   /// Translates an entire chapter ahead (e.g. user-triggered "Translate chapter ahead", FR-1),
   /// skipping blocks already cached on disk. Serializes per window to prevent blocking interactive playback.
-  Future<ChapterTranslation> translateChapterAhead(
+    Future<ChapterTranslation> translateChapterAhead(
     Book book,
     int chapterIndex, {
     required String targetLang,
     void Function(int readyBlocks, int totalBlocks)? onProgress,
     bool Function()? shouldContinue,
+    Future<void>? pauseSignal,
     int? expectedChapterGen,
     int? supersedeFromBlock,
     int? supersedeToBlock,
@@ -269,6 +276,7 @@ class TranslationCoordinator {
 
     if (windows.isEmpty) return emptyFallback();
 
+    var purgedForReplacement = false;
     var intraDelta = const TranslationMemoryDelta();
     for (final w in windows) {
       if (_isCancelled(book.id, gen, chGenKey: chGenKey, expectedChGen: chGen)) {
@@ -277,11 +285,15 @@ class TranslationCoordinator {
       if (shouldContinue != null && !shouldContinue()) {
         return emptyFallback();
       }
+      var suspended = false;
       await _serialize('${book.id}::$targetLang', () async {
         if (_isCancelled(book.id, gen, chGenKey: chGenKey, expectedChGen: chGen)) {
           throw const TranslationError('Translation cancelled', reason: TranslationErrorReason.cancelled);
         }
-        if (shouldContinue != null && !shouldContinue()) return;
+        if (shouldContinue != null && !shouldContinue()) {
+          suspended = true;
+          return;
+        }
         existing = await store.loadChapter(
           book.id,
           chapterIndex,
@@ -298,34 +310,54 @@ class TranslationCoordinator {
             targetLang: targetLang,
             parserVersion: book.parserVersion,
           );
+          final promptMemory = memory.copy();
+          if (!purgedForReplacement && supersedeFromBlock != null && supersedeToBlock != null) {
+            promptMemory.purgeBlockRange(supersedeFromBlock, supersedeToBlock);
+          }
           final chapterText = windows.expand((win) => win.blocks).map((b) => b.text).join('\n');
-          final staticGlossary = memory.copy().selectPromptSubset(chapterText: chapterText);
+          final staticGlossary = promptMemory.selectPromptSubset(chapterText: chapterText);
           final systemInstruction = buildChapterSystemInstruction(
             book: book,
             targetLang: targetLang,
             chapterGlossarySubset: staticGlossary,
           );
-          final committed = await _translateAndCommitSlice(
-            book: book,
-            chapterIndex: chapterIndex,
-            blocks: missing,
-            targetLang: targetLang,
-            expectedGen: gen,
-            chGenKey: chGenKey,
-            expectedChGen: chGen,
-            systemInstruction: systemInstruction,
-            memory: memory,
-            intraDelta: intraDelta,
-            existingBlocks: existing?.blocks ?? const {},
-            supersedeFromBlock: supersedeFromBlock,
-            supersedeToBlock: supersedeToBlock,
-            maxRetryTime: maxRetryTime,
-            maxFailures: maxFailures,
-          );
-          intraDelta = _mergeDeltas(intraDelta, committed.addedDelta);
-          existing = committed.chapter;
+          try {
+            final committed = await _translateAndCommitSlice(
+              book: book,
+              chapterIndex: chapterIndex,
+              blocks: missing,
+              targetLang: targetLang,
+              expectedGen: gen,
+              chGenKey: chGenKey,
+              expectedChGen: chGen,
+              systemInstruction: systemInstruction,
+              memory: memory,
+              intraDelta: intraDelta,
+              existingBlocks: existing?.blocks ?? const {},
+              supersedeFromBlock: supersedeFromBlock,
+              supersedeToBlock: supersedeToBlock,
+              onPrepareMemoryForCommit: (supersedeFromBlock != null && supersedeToBlock != null)
+                  ? (m) {
+                      if (!purgedForReplacement) {
+                        m.purgeBlockRange(supersedeFromBlock, supersedeToBlock);
+                        purgedForReplacement = true;
+                      }
+                    }
+                  : null,
+              shouldContinue: shouldContinue,
+              pauseSignal: pauseSignal,
+              maxRetryTime: maxRetryTime,
+              maxFailures: maxFailures,
+            );
+            intraDelta = _mergeDeltas(intraDelta, committed.addedDelta);
+            existing = committed.chapter;
+          } on _TranslationPausedSignal {
+            suspended = true;
+            return;
+          }
         }
       });
+      if (suspended) return emptyFallback();
       final doneCount = windows.fold<int>(
         0,
         (s, win) => s + win.blocks.where((b) => existing?.blocks.containsKey(b.index) ?? false).length,
@@ -353,14 +385,11 @@ class TranslationCoordinator {
       final k = _chGenKey(book.id, targetLang, chapterIndex);
       nextChGen = (_chapterGenerations[k] ?? 0) + 1;
       _chapterGenerations[k] = nextChGen;
-      final ch = book.chapters[chapterIndex];
+      // Preserve TranslationMemory canon until replacement commits cleanly (R9).
       await store.deleteChapter(
         book.id,
         chapterIndex,
         targetLang: targetLang,
-        parserVersion: book.parserVersion,
-        fromBlock: ch.firstBlock,
-        toBlock: ch.endBlock,
       );
       if (!_chapterUpdates.isClosed && !_isCancelled(book.id, gen)) {
         _chapterUpdates.add((
@@ -392,7 +421,7 @@ class TranslationCoordinator {
     bool interactive = true,
   }) {
     final gen = _generationOf(book.id);
-    final coalesceKey = '${book.id}::$targetLang::note::$noteId';
+    final coalesceKey = '${book.id}::$targetLang::$gen::note::$noteId::$interactive';
     final inFlight = _inFlightNotes[coalesceKey];
     if (inFlight != null) return inFlight;
 
@@ -473,8 +502,11 @@ class TranslationCoordinator {
       return note;
     }
 
-    final future = run().whenComplete(() {
-      _inFlightNotes.remove(coalesceKey);
+    late final Future<TranslatedNote> future;
+    future = run().whenComplete(() {
+      if (identical(_inFlightNotes[coalesceKey], future)) {
+        _inFlightNotes.remove(coalesceKey);
+      }
     });
 
     _inFlightNotes[coalesceKey] = future;
@@ -487,6 +519,8 @@ class TranslationCoordinator {
     required int targetBlockIndex,
     required String targetLang,
     required int expectedGen,
+    required String chGenKey,
+    required int expectedChGen,
     required bool prefetchNextWindow,
     bool interactive = false,
   }) async {
@@ -532,8 +566,6 @@ class TranslationCoordinator {
     );
     var intraDelta = const TranslationMemoryDelta();
 
-    final chGenKey = _chGenKey(book.id, targetLang, chapterIndex);
-    final chGen = chapterGenerationOf(book.id, targetLang, chapterIndex);
     final win = windows[targetWindowIdx];
     final missing = [
       for (final b in win.blocks)
@@ -547,7 +579,7 @@ class TranslationCoordinator {
         targetLang: targetLang,
         expectedGen: expectedGen,
         chGenKey: chGenKey,
-        expectedChGen: chGen,
+        expectedChGen: expectedChGen,
         systemInstruction: systemInstruction,
         memory: memory,
         intraDelta: intraDelta,
@@ -566,7 +598,7 @@ class TranslationCoordinator {
         targetLang: targetLang,
         expectedGen: expectedGen,
         chGenKey: chGenKey,
-        expectedChGen: chGen,
+        expectedChGen: expectedChGen,
         systemInstruction: systemInstruction,
         initialIntraDelta: intraDelta,
       );
@@ -658,6 +690,9 @@ class TranslationCoordinator {
     bool interactive = false,
     int? supersedeFromBlock,
     int? supersedeToBlock,
+    void Function(TranslationMemory)? onPrepareMemoryForCommit,
+    bool Function()? shouldContinue,
+    Future<void>? pauseSignal,
     Duration? maxRetryTime,
     int? maxFailures,
   }) async {
@@ -695,6 +730,8 @@ class TranslationCoordinator {
           chGenKey: chGenKey,
           expectedChGen: expectedChGen,
           interactive: interactive,
+          shouldContinue: shouldContinue,
+          pauseSignal: pauseSignal,
           maxRetryTime: maxRetryTime,
           maxFailures: maxFailures,
         );
@@ -728,6 +765,7 @@ class TranslationCoordinator {
           speechCleanupVersion: speechCleanupVersion,
         );
         if (decoded.validation.ok) {
+          onPrepareMemoryForCommit?.call(memory);
           final allowRefine = memory.styleCard.trim().isEmpty || (chapterIndex == 0 && blocks.first.index < 8);
           final added = memory.merge(
             response.memoryDelta,
@@ -821,6 +859,9 @@ class TranslationCoordinator {
         interactive: interactive,
         supersedeFromBlock: supersedeFromBlock,
         supersedeToBlock: supersedeToBlock,
+        onPrepareMemoryForCommit: onPrepareMemoryForCommit,
+        shouldContinue: shouldContinue,
+        pauseSignal: pauseSignal,
         maxRetryTime: maxRetryTime,
         maxFailures: maxFailures,
       );
@@ -841,6 +882,9 @@ class TranslationCoordinator {
         interactive: interactive,
         supersedeFromBlock: supersedeFromBlock,
         supersedeToBlock: supersedeToBlock,
+        onPrepareMemoryForCommit: onPrepareMemoryForCommit,
+        shouldContinue: shouldContinue,
+        pauseSignal: pauseSignal,
         maxRetryTime: maxRetryTime,
         maxFailures: maxFailures,
       );
@@ -865,6 +909,8 @@ class TranslationCoordinator {
     String? chGenKey,
     int? expectedChGen,
     bool interactive = false,
+    bool Function()? shouldContinue,
+    Future<void>? pauseSignal,
     Duration? maxRetryTime,
     int? maxFailures,
   }) async {
@@ -883,6 +929,9 @@ class TranslationCoordinator {
         expectedChGen: expectedChGen,
       )) {
         throw const TranslationError('Translation cancelled', reason: TranslationErrorReason.cancelled);
+      }
+      if (shouldContinue != null && !shouldContinue()) {
+        throw const _TranslationPausedSignal();
       }
       final cancelSignal = _cancelSignalOf(bookId);
       final prefetchSignal = prefetchKey != null ? _prefetchSignalOf(prefetchKey) : null;
@@ -933,6 +982,9 @@ class TranslationCoordinator {
         )) {
           throw const TranslationError('Translation cancelled', reason: TranslationErrorReason.cancelled);
         }
+        if (shouldContinue != null && !shouldContinue()) {
+          throw const _TranslationPausedSignal();
+        }
         final finishedAt = _now();
         final rawElapsed = finishedAt.difference(startedAt);
         final attemptElapsed = rawElapsed.isNegative
@@ -949,12 +1001,20 @@ class TranslationCoordinator {
           _wait(backoff),
           cancelSignal.future,
           if (prefetchSignal != null) prefetchSignal.future,
+          ?pauseSignal,
         ]);
+        if (shouldContinue != null && !shouldContinue()) {
+          throw const _TranslationPausedSignal();
+        }
       } on TranslationError catch (e) {
         throw _safeError(e);
       }
     }
   }
+}
+
+class _TranslationPausedSignal implements Exception {
+  const _TranslationPausedSignal();
 }
 
 TranslationMemoryDelta _mergeDeltas(TranslationMemoryDelta a, TranslationMemoryDelta b) => TranslationMemoryDelta(

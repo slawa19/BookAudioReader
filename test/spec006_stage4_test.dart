@@ -702,6 +702,83 @@ void main() {
       expect(find.byKey(const Key('recap-truncated-notice')), findsOneWidget);
       expect(find.text('Showing the most recent chapters to keep the recap quick.'), findsOneWidget);
     });
+
+    test('Gate 2 [P2]: Recap filters late genderNote, per-batch memory, and drops stale mid-flight generations', () async {
+      final book = _multiChapterBook(chapters: 8);
+      final trStore = MemoryTranslationStore();
+      // Alice seen at block 0, genderNote discovered later at block 10 (Ch 5), Bob seen at block 12 (Ch 6).
+      await trStore.commitWindow(
+        bookId: book.id,
+        chapterIndex: 0,
+        parserVersion: book.parserVersion,
+        targetLang: 'pl',
+        translatorVersion: 1,
+        model: defaultTranslationModel,
+        newBlocks: const {0: TranslatedBlock(index: 0, displayText: 'T0', speechText: 'T0')},
+        memory: TranslationMemory(
+          entities: const [
+            EntityEntry(
+              source: 'Alice',
+              target: 'Alicja',
+              genderNote: 'SECRET_GENDER_REVEAL',
+              genderBlock: 10,
+              firstSeenBlock: 0,
+            ),
+            EntityEntry(source: 'FutureBob', target: 'Bob', firstSeenBlock: 12),
+          ],
+        ),
+      );
+      final store = MemoryRecapStore();
+      final engine = FakeRecapEngine();
+      final coord = RecapCoordinator(engine: engine, store: store, batchCharTarget: 10);
+
+      // Rewound before block 10: Alice is known, SECRET_GENDER_REVEAL is filtered out!
+      final rewound = await coord.recapUpTo(
+        book,
+        currentBlock: 4,
+        currentOffset: 0,
+        targetLang: 'pl',
+        preferTranslation: true,
+        translationStore: trStore,
+      );
+      expect(rewound.knownCharacters.single.genderNote, isEmpty);
+
+      // Cold start at block 14 (Ch 7): earliest batch (Ch 0) must NOT receive FutureBob (block 12) in prompt subset!
+      engine.calls.clear();
+      await coord.recapUpTo(
+        book,
+        currentBlock: 14,
+        currentOffset: 0,
+        targetLang: 'pl',
+        preferTranslation: true,
+        translationStore: trStore,
+      );
+      expect(
+        engine.calls.first.request.memorySubset.entities.any((e) => e.source == 'FutureBob'),
+        isFalse,
+      );
+
+      // Generation change during engine.summarize must skip caching stale summary under new generation.
+      var chGen = 0;
+      final raceEngine = FakeRecapEngine(
+        onSummarize: (req) {
+          chGen = 1;
+          return const RecapResponse(summary: 'Stale pre-retranslate summary');
+        },
+      );
+      final raceStore = MemoryRecapStore();
+      final raceCoord = RecapCoordinator(engine: raceEngine, store: raceStore);
+      await raceCoord.recapUpTo(
+        _multiChapterBook(chapters: 2),
+        currentBlock: 2,
+        currentOffset: 0,
+        targetLang: 'pl',
+        preferTranslation: false,
+        chapterGeneration: (_) => chGen,
+      );
+      final persisted = await raceStore.loadRecap('multi-ch', targetLang: 'pl', parserVersion: 1);
+      expect(persisted, isNull);
+    });
   });
 }
 
