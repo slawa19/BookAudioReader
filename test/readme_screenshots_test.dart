@@ -7,6 +7,7 @@ import 'package:audiobook_reader/app/app.dart';
 import 'package:audiobook_reader/book/model.dart';
 import 'package:audiobook_reader/library/library.dart';
 import 'package:audiobook_reader/library/settings.dart';
+import 'package:audiobook_reader/translation/recap.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -85,5 +86,54 @@ void main() {
     await tester.tap(find.byTooltip('Settings'));
     await settle(tester);
     await shot(tester, '07-settings');
+  });
+
+  testWidgets('09 translation sheet', (tester) async {
+    final p = await pumpEnglish(tester);
+    useDemoTranslation(p);
+    await openAlice(tester, p, at: const ReadingPosition(0, 0));
+    await tapCenter(tester);
+    await tester.tap(find.byKey(const Key('reader-translation-btn')));
+    await settle(tester);
+    await tester.tap(find.byKey(const Key('view-mode-translation')));
+    await settle(tester);
+    await waitForDemoTranslation(tester, p, 1);
+    await shot(tester, '09-translation');
+  });
+
+  testWidgets('10 bilingual reading', (tester) async {
+    final p = await pumpEnglish(tester);
+    useDemoTranslation(p);
+    await openAlice(tester, p, at: const ReadingPosition(0, 0));
+    await tapCenter(tester);
+    await tester.tap(find.byKey(const Key('reader-translation-btn')));
+    await settle(tester);
+    await tester.tap(find.byKey(const Key('view-mode-bilingual')));
+    await settle(tester);
+    await waitForDemoTranslation(tester, p, 1);
+    Navigator.of(tester.element(find.byKey(const Key('translation-sheet')))).pop();
+    await settle(tester);
+    // The page is a new layer under the closed sheet: taps are ignored for the first 350 ms.
+    await advance(tester, const Duration(milliseconds: 500));
+    await tapCenter(tester);
+    await settle(tester);
+    await shot(tester, '10-bilingual');
+  });
+
+  testWidgets('11 recap', (tester) async {
+    final p = await pumpEnglish(tester);
+    useDemoRecap(p);
+    await openAlice(tester, p, at: const ReadingPosition(58, 0));
+    await seedDemoCharacters(p, currentBook(tester));
+    await tapCenter(tester);
+    await tester.tap(find.byKey(const Key('reader-recap-btn')));
+    await settle(tester);
+    expect(find.byKey(const Key('recap-sheet')), findsOneWidget);
+    expect(find.text(demoRecapChapter3Start), findsOneWidget);
+    final engine = p.recap.engine as FakeRecapEngine;
+    // The summary of the unfinished chapter covers only what has been read: the page ends before the Mouse starts.
+    expect(engine.calls.last.request.text, contains('Sit down, all of you'));
+    expect(engine.calls.last.request.text, isNot(contains('driest thing')));
+    await shot(tester, '11-recap');
   });
 }

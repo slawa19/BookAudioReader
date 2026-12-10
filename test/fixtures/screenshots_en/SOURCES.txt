@@ -15,6 +15,10 @@ alice.json
   four-space indented lines became verse, deeper-indented blocks became quotes, "* * *" lines became separators, and
   the chapter headings "CHAPTER I." became "Chapter I".
 
+The German text of the translation, bilingual and recap screenshots (demoAliceGerman and the demoRecap* strings in
+test/support/demo_en.dart) is a translation and a short summary written for this project; the English original they
+refer to is the public-domain text above.
+
 Shelf entries (test/support/demo_en.dart) have only a title, an author and a progress; they are real public-domain
 works and have no text in the demo:
   Pride and Prejudice - Jane Austen (1813)

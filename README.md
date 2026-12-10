@@ -70,10 +70,26 @@ licenses or "About" screen; iOS and tablet layouts.
       <sub>Dark theme</sub>
     </td>
   </tr>
+  <tr>
+    <td align="center" valign="top" width="25%">
+      <img src="docs/screenshots/09-translation.png" width="190" alt="The reading mode sheet: original, translation or bilingual, narration audio, target language"><br>
+      <sub>Translation</sub>
+    </td>
+    <td align="center" valign="top" width="25%">
+      <img src="docs/screenshots/10-bilingual.png" width="190" alt="Bilingual reading: each paragraph followed by its German translation"><br>
+      <sub>Bilingual reading</sub>
+    </td>
+    <td align="center" valign="top" width="25%">
+      <img src="docs/screenshots/11-recap.png" width="190" alt="A spoiler-free recap of the chapters read so far, with the characters met"><br>
+      <sub>Recap</sub>
+    </td>
+    <td></td>
+  </tr>
 </table>
 
 The screenshots are taken by a test on the prototype's fake data: the book is the opening of *Alice's Adventures in
-Wonderland* (public domain, Project Gutenberg); nothing is narrated or paid for.
+Wonderland* (public domain, Project Gutenberg); nothing is narrated or paid for. The German translation and the recap
+in the last row are short texts written for this project, not machine output.
 
 ## Requirements and cost
 
