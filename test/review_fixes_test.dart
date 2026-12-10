@@ -1,4 +1,4 @@
-// Tests for the Codex review findings of 2026-11-14 (docs/reviews/CODEX_REVIEW_PROTOTYPE_2026-11-14.md).
+// Regression tests for the prototype review findings (numbered Nº in the test names).
 // Each test failed on commit 20a9f76, before the fix.
 
 import 'package:audiobook_reader/library/library.dart';

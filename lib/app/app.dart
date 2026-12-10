@@ -26,7 +26,7 @@ import 'prototype/demo_states.dart';
 import 'prototype/phone_chrome.dart';
 import 'theme.dart';
 
-/// Interface languages (owner's decision 2026-11-14). The first one is the fallback for a phone language not in the
+/// Interface languages. The first one is the fallback for a phone language not in the
 /// list.
 const supportedLocales = [Locale('en'), Locale('ru'), Locale('pl'), Locale('de'), Locale('uk')];
 

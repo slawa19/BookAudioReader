@@ -21,9 +21,15 @@ Android's secure storage.
 - **Background:** the sound plays with the screen off; control from the notification, the lock screen and the headset.
 - **Money in view:** what has been narrated is stored on the phone and is not paid for a second time; the spend is
   shown in settings; a chapter can be downloaded in advance, and its price estimate is shown before you press.
+- **Translation, recap and quotes:** a book can be read and narrated in a translation (or side by side with the
+  original); a spoiler-free recap of "what happened so far"; audio quote cards to share. Translation and the recap also
+  use your Gemini key.
 - **Interface languages:** Russian, English, Polish, German, Ukrainian.
 
-What the app does not do, and why — [docs/CONCEPT.md](docs/CONCEPT.md), section 7, "Out of scope".
+What the app deliberately does not do: sync, cloud, accounts or a server of its own; book catalogs, stores and OPDS;
+reading statistics and goals; layout customization beyond font size and theme; PDF, DJVU, comics and DRM-protected
+books; several voices or roles in one book, editing the text before narration, export of narration to mp3; an in-app
+licenses or "About" screen; iOS and tablet layouts.
 
 ## Screenshots
 
@@ -83,12 +89,11 @@ Wonderland* (public domain, Project Gutenberg); nothing is narrated or paid for.
 
 ## Status
 
-Version 0.1.0 is the first release (2026-11-17): the [signed APK](https://github.com/slawa19/BookAudioReader/releases/tag/v0.1.0)
-is published with a checksum and a build-provenance attestation; how to verify it is in
-[docs/RELEASING.md](docs/RELEASING.md). All the planned features of the first version are written.
-Reading has been accepted by the owner on the phone. Narration, the player and background playback have been passed on
-the phone by the checklist; what remains for the owner is what can only be done by hand and by ear: the lock screen,
-headphones, a phone call. What has been done and what is next — [docs/WHERE_WE_ARE.md](docs/WHERE_WE_ARE.md).
+The first release was 0.1.0 (2026-11-17); the signed APKs are on the
+[Releases page](https://github.com/slawa19/BookAudioReader/releases), each with a checksum and a build-provenance
+attestation. How to verify one is in [docs/RELEASING.md](docs/RELEASING.md); what changed in each release is in
+[CHANGELOG.md](CHANGELOG.md). Reading, narration, the player and background playback have been used on a real phone;
+what depends on the device (the lock screen, headphones, a phone call) can only be checked on a device.
 
 ## Install
 
@@ -102,8 +107,8 @@ To install an APK you built yourself: `adb install -r build/app/outputs/flutter-
 
 ## Build from source
 
-The working environment is Linux or WSL Debian. The script installs the pinned versions of Flutter 3.50.0, the JDK and
-the Android SDK; Flutter is not needed in Windows.
+The working environment is Linux (x86_64) or WSL. The script installs the pinned versions of Flutter 3.50.0, the JDK
+and the Android SDK; Flutter is not needed in Windows.
 
 ```sh
 bash scripts/setup-wsl.sh           # once: Flutter, JDK, Android SDK in ~/sdk, packages
@@ -114,8 +119,9 @@ bash scripts/build-apk.sh --debug --fake   # a separate app with a fake voice: n
 bash scripts/prototype.sh start     # the web prototype of the screens at http://127.0.0.1:8642/
 ```
 
-From Windows the same commands are run through `wsl.exe -d Debian --cd "<project directory>" -- bash scripts/…`;
-details and pitfalls of the maintainer's workplace are in [AGENTS.md](AGENTS.md), "Stack and runtime".
+From Windows the same commands are run through
+`wsl.exe -d <distribution> --cd "<project directory>" -- bash scripts/…`. The setup, the checks, the conventions and
+what a pull request should contain are in [CONTRIBUTING.md](CONTRIBUTING.md).
 
 Tests never call Gemini: synthesis in them is fake.
 
@@ -135,7 +141,7 @@ lib/
 android/      the Android shell (Kotlin): file intake, the encoder, the player service
 test/         tests; the dependency rules between modules are checked by architecture_test.dart
 scripts/      environment setup, tests, build, prototype
-docs/         concept, architecture, specs, reviews
+docs/         architecture, Gemini TTS, releasing, the screen prototype, screenshots
 ```
 
 Who may depend on whom and why — [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), section 2.
@@ -144,17 +150,13 @@ Who may depend on whom and why — [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md),
 
 | Document | What it is about |
 |---|---|
-| [docs/WHERE_WE_ARE.md](docs/WHERE_WE_ARE.md) | the state and the next step — read first |
-| [docs/CONCEPT.md](docs/CONCEPT.md) | what we build and what we do not |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | setting up, running the tests, building an APK, conventions for a pull request |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | modules, the book model, layout, narration, storage |
-| [docs/specs/001-first-version.md](docs/specs/001-first-version.md) | the first-version spec: requirements, acceptance, the decision log |
-| [docs/specs/003-open-source.md](docs/specs/003-open-source.md) | the open-source publication spec: license, English documentation, Ukrainian, releases |
 | [docs/GEMINI_TTS.md](docs/GEMINI_TTS.md) | the Gemini TTS request, voices, price, measurements |
 | [docs/RELEASING.md](docs/RELEASING.md) | verifying a signed APK; cutting a release |
-| [docs/DEVICE_CHECKLIST.md](docs/DEVICE_CHECKLIST.md) | what is checked only on a phone |
-| [docs/README.md](docs/README.md) | the full index of documents, including reviews |
+| [docs/prototype/README.md](docs/prototype/README.md) | the clickable screen prototype, palette, fonts, screens |
+| [docs/README.md](docs/README.md) | the index of the documents |
 | [CHANGELOG.md](CHANGELOG.md) | what changed for the reader |
-| [AGENTS.md](AGENTS.md) | working rules for assistants and automation |
 
 If a document and the code disagree, the code is right.
 

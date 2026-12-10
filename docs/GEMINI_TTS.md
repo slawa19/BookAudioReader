@@ -1,9 +1,8 @@
 # Gemini TTS: what has been verified and how to call it
 
-Carried over from AudiobookStudio (`docs/specs/001-gemini-tts.md`, `src/audiobook_studio/tts.py`, `profile.py`),
-where everything below was verified with paid calls and reconciled with Google's invoice of 11–12.11.2026. Studio is
-a server-side Python tool; here the same request goes out from the phone. What has not yet been measured for the phone
-is collected in the last section.
+Carried over from AudiobookStudio ("Studio" below), the author's server-side Python tool for narrating books, where
+everything below was verified with paid calls and reconciled with Google's invoice of 11–12.11.2026. Here the same
+request goes out from the phone. What has not yet been measured for the phone is collected in the last section.
 
 Models, rates and shutdown dates change. Check Google's documentation before relying on them: the verification date
 for all numbers here is 2026-11-11.
@@ -11,8 +10,8 @@ for all numbers here is 2026-11-11.
 ## Why Gemini
 
 Blind test of one chapter in Russian, 2026-11-11: first place — Gemini 3.8 Flash TTS (voice Aoede with a style),
-second — Cartesia Sonic 3.6. Rejected: MiniMax, Fish, Inworld, Qwen3-TTS, ESpeech, CosyVoice 3. The owner likes
-ElevenLabs for quality, but it is expensive.
+second — Cartesia Sonic 3.6. Rejected: MiniMax, Fish, Inworld, Qwen3-TTS, ESpeech, CosyVoice 3. ElevenLabs is also good
+in quality, but it is expensive.
 
 ## Models
 
@@ -69,7 +68,7 @@ such a take does not count as narrated.
   truncated.
 - Therefore a paragraph longer than 4,000 characters is split at sentence boundaries, and the audio of the pieces is
   joined into one take.
-- Google does not publish rate limits (RPM/TPM) for TTS; the owner sees their own in AI Studio. 24 requests in a row
+- Google does not publish rate limits (RPM/TPM) for TTS; each account sees its own in AI Studio. 24 requests in a row
   produced no 429 errors.
 
 ## Errors
@@ -77,11 +76,11 @@ such a take does not count as narrated.
 | Response | What to do |
 |---|---|
 | 408, 429, 5xx, timeout, network drop | retry the same request with a delay |
-| 402 `payment_required` | do not retry; show the top-up link — always `https://aistudio.google.com/billing`; the address is not taken from Google's text (review of 2026-11-15: punctuation sticks to it, and a documentation URL may come first) |
+| 402 `payment_required` | do not retry; show the top-up link — always `https://aistudio.google.com/billing`; the address is not taken from Google's text (punctuation sticks to it, and a documentation URL may come first) |
 | 404 on the model | the model has been shut down by Google — offer to choose another |
 | other 4xx | do not retry; show Google's text as is |
 
-The owner's billing is prepaid: at a zero balance a 402 "prepayment credits are depleted" arrives.
+With prepaid billing, at a zero balance a 402 "prepayment credits are depleted" arrives.
 The key is scrubbed from any text shown.
 
 ## Voices
@@ -138,13 +137,9 @@ The actual number of billed tokens is taken from the response's `usage`: audio �
 element with `modality: "audio"`), otherwise `total_output_tokens`, otherwise an estimate from the duration. The
 counters are not added together.
 
-## Rules for working with the paid API
+## Tests and retries
 
-- Tests do not call Gemini. In tests and during screen development synthesis is fake (a tone instead of a voice).
-- A small measurement (a few short requests, cents) is done without asking the owner; the price and the result are
-  recorded here. Anything larger — only with the owner's consent and with an estimate named in advance. The full rule
-  is in `AGENTS.md`, "Money".
-- A whole book is never narrated for the sake of a check.
+- Tests never call Gemini. In tests and during screen development synthesis is fake (a tone instead of a voice).
 - Retrying a long paragraph after a transient error pays for the already finished pieces again; this is an accepted
   limitation.
 
@@ -182,7 +177,7 @@ What follows from this:
 
 ### Short text and simultaneous requests
 
-Measurement of 2026-11-15 (FR-E6 of spec 001): eight requests from a work computer on a wired network, 3.8 Flash,
+Measurement of 2026-11-15: eight requests from a work computer on a wired network, 3.8 Flash,
 voice Aoede, its own text; 2,126 audio tokens, about $0.02. One request per row — an order of magnitude.
 
 | How | Characters | Request, s | Audio, s | Audio tokens |
@@ -198,12 +193,12 @@ voice Aoede, its own text; 2,126 audio tokens, about $0.02. One request per row 
 
 - **The lower bound of a request is about 3.5 s**, however short the text: three characters take 3.6 s to synthesize
   and play for 1.5 s. Text shorter than ≈ 50 characters is synthesized slower than it plays at 1×; this agrees with the
-  earlier estimate of "≈ 70 characters" and with merging short blocks into groups (A§6.1).
+  earlier estimate of "≈ 70 characters" and with merging short blocks into groups ([ARCHITECTURE.md](ARCHITECTURE.md), 6.1).
 - **Short text sounds proportional to its length** (1.5 s for "Да."): the model adds no extra duration. Not checked by
   ear.
 - **Two and three simultaneous requests do not slow each other down** (9.1–9.3 s versus 8.5 s for a single one at 304
   characters; 5.2–6.4 s versus 4.9 s at 99 characters), there were no 429 errors. The limit of "up to two requests"
-  from A§6.3 is confirmed from this side; the measurement did not show where rate limits begin.
+  ([ARCHITECTURE.md](ARCHITECTURE.md), 6.3) is confirmed from this side; the measurement did not show where rate limits begin.
 - Not measured: the same on a mobile network — needs a computer connected through the phone's hotspot.
 
 ## Does the price depend on the number of requests
@@ -230,7 +225,7 @@ by speech tempo, not by the number of requests.
 
 Conclusion: the piece size does not affect the price. It is chosen by speed — a 100-character request takes ≈ 4.8 s
 for ≈ 7 s of audio, which is why eight short requests in a row took 38 s against 16 s for one — and by convenience:
-the back/forward step, highlighting, the wait after a jump (A§6.1).
+the back/forward step, highlighting, the wait after a jump ([ARCHITECTURE.md](ARCHITECTURE.md), 6.1).
 
 A side fact: the audio duration of the same text is not constant (52–57 s), so a price estimate from the character
 count is no more accurate than ± 5%.
@@ -247,19 +242,18 @@ Polish, the same day (four requests, ≈ $0.02): a 408-character text with the v
 in Polish, with the voice Charon with the style in Polish, and a Russian phrase with Polish lines. All four — 200,
 `completed`; 27.9–28.6 s of audio for 408 characters (≈ 0.069 s per character).
 
-Quality by ear has not been assessed: the files are in `.run/voice-lang/` (outside git), and the owner listens to
-them. Until the owner's assessment it is unknown whether a voice has an accent in a foreign language, whether the
+Quality by ear has not been assessed. It is unknown whether a voice has an accent in a foreign language, whether the
 reading differs when the style is in the text's language, and how insertions sound.
 
 What in the app depends on the book's language, not on the voice and not on the interface language: the style text and
 the voice-probe phrase. They are set by a table keyed by the book's language in the code — `lib/tts/book_language.dart`
-(ru, en, pl, de, uk; English for other languages, e.g. `cs`; spec 001, FR-T7). The style there is gender-neutral: the
+(ru, en, pl, de, uk; English for other languages, e.g. `cs`). The style there is gender-neutral: the
 earlier "Прочитай как опытная рассказчица…" ("Read like an experienced narrator…", feminine form) agreed only with a
 female voice. The new wordings have not been checked by ear.
 
 ## What has not yet been measured for the phone
 
-Where and at which stage this is measured — [ARCHITECTURE.md](ARCHITECTURE.md), section 11.
+Where this is measured — [ARCHITECTURE.md](ARCHITECTURE.md), section 11.
 
 1. **The same on a mobile network** — latency and synthesis speed from the phone.
 2. ~~Very short text~~ — measured 2026-11-15, section "Short text and simultaneous requests"; not checked by ear.

@@ -2,11 +2,11 @@ import 'package:flutter/foundation.dart';
 
 import 'secret_store.dart';
 
-/// Theme: "same as system" by default (FR-R6).
+/// Theme: "same as system" by default.
 enum ThemeChoice { system, light, sepia, dark }
 
-/// Book text size steps (docs/mockup/NOTES.md): font size and line height, dp. The default is the third.
-/// On screen both values are additionally multiplied by the system font scale (owner's decision 2026-11-14, FR-R6).
+/// Book text size steps: font size and line height, dp. The default is the third.
+/// On screen both values are additionally multiplied by the system font scale.
 const fontSteps = <({double size, double lineHeight})>[
   (size: 14, lineHeight: 24),
   (size: 15, lineHeight: 26),

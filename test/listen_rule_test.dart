@@ -1,4 +1,4 @@
-// The start rule of “Listen” A–E (owner remark of 2026-11-14; spec 001, FR-P3; A§5).
+// The start rule of “Listen” A–E (docs/ARCHITECTURE.md, section 5).
 // (а) and (д) are in listen_owner_scenario_test.dart.
 
 import 'package:audiobook_reader/audio/audio_store.dart';

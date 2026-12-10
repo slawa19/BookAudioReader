@@ -1,4 +1,4 @@
-// Tests for the remaining Codex review findings of 2026-11-14 (docs/reviews/CODEX_REVIEW_PROTOTYPE_2026-11-14.md).
+// Regression tests for the remaining prototype review findings.
 // №6, №7 and №21 are in pagination_test.dart; №1, 2, 3, 5, 11, 12 are in review_fixes_test.dart.
 
 import 'package:audiobook_reader/app/theme.dart';

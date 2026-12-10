@@ -108,7 +108,7 @@ Future<void> renderPages(
 }
 
 void main() {
-  const column = Size(272, 516); // 320×640 with the reading screen margins, NOTES.md.
+  const column = Size(272, 516); // 320×640 with the reading screen margins.
   late Map<String, ParsedBook> samples;
   late Map<String, Map<String, Size>> sizes;
   setUpAll(() async {

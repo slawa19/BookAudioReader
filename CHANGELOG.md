@@ -1,8 +1,7 @@
 # Changelog
 
-What changed for the reader. Format — [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Decisions and their
-reasons are in the spec's Changelog ([docs/specs/001-first-version.md](docs/specs/001-first-version.md)); details are
-in the git history.
+What changed for the reader. Format — [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Details are in the git
+history.
 
 ## Unreleased
 
@@ -16,7 +15,7 @@ Published in [GitHub Releases](https://github.com/slawa19/BookAudioReader/releas
 ### Changed
 
 - The settings no longer have the last row "Open-source licenses" and the license page behind it: the interface keeps
-  only what a reader needs (owner decision, [spec 003](docs/specs/003-open-source.md), D7). The third-party notices
+  only what a reader needs. The third-party notices
   (the project license, the libraries and the Flutter engine, the two fonts, the demo-text sources) are still inside
   the APK.
 
@@ -29,8 +28,7 @@ Published in [GitHub Releases](https://github.com/slawa19/BookAudioReader/releas
 
 The first release, published in [GitHub Releases](https://github.com/slawa19/BookAudioReader/releases/tag/v0.1.0) as
 `BookAudioReader-0.1.0.apk` with `SHA256SUMS` and a build-provenance attestation; how to verify it is in
-[docs/RELEASING.md](docs/RELEASING.md). The build number is 2: the state after the rework following the review and the
-full phone check of 2026-11-16.
+[docs/RELEASING.md](docs/RELEASING.md). The build number is 2.
 
 ### Added
 
@@ -63,7 +61,7 @@ full phone check of 2026-11-16.
   `audiobook_reader`, so updating an installed app is not affected.
 - The repository is prepared for open-source publication under GPL-3.0-or-later (`LICENSE`; the fonts and the demo
   texts keep their own licenses, see `assets/*/SOURCES.txt`). Documentation, code comments, test names and commit
-  messages are in English ([spec 003](docs/specs/003-open-source.md)).
+  messages are in English.
 - Signed APKs are published in GitHub Releases from a `vX.Y.Z` tag with SHA-256 checksums and a build-provenance
   attestation (`.github/workflows/release.yml`, [docs/RELEASING.md](docs/RELEASING.md)); this is the first one.
 - The README has English screenshots (`docs/screenshots/`).

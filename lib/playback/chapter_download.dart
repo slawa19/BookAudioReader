@@ -149,8 +149,7 @@ class FakeChapterDownloads extends ChapterDownloads {
   VoiceProfile profileFor(String bookId) =>
       VoiceProfile(voiceId: bookVoice?.call(bookId) ?? settings.voice, model: settings.modelId);
 
-  /// The book's voice or model may have changed: the task of the now-foreign profile is stopped, what is ready stays
-  /// (rule g, accepted by the owner 2026-11-14; FR-D2).
+  /// The book's voice or model may have changed: the task of the now-foreign profile is stopped, what is ready stays.
   void profileChanged() {
     final t = _task;
     if (t != null && t.profile != profileFor(t.bookId)) stop();

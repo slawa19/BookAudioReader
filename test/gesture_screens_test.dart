@@ -218,9 +218,8 @@ void main() {
       expect(ReadingPosition(page1.firstBlock, page1.firstOffset), first);
     });
 
-    // Replaced per decision F of the gesture review: the first version is portrait orientation only. There used to be a
-    // test "landscape orientation with a side cutout: the text does not go under the cutout" — there is no landscape in
-    // the first version (spec 001, "Out of scope").
+    // The app is portrait orientation only. There used to be a test "landscape orientation with a side cutout: the text
+    // does not go under the cutout" — there is no landscape.
     testWidgets('landscape is not enabled: the app asks the system for portrait only, the same in the manifest',
         (tester) async {
       final calls = <MethodCall>[];

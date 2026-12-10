@@ -1,6 +1,5 @@
 Bundled fonts. Downloaded 2026-11-14. Cyrillic checked against the cmap table: А–Я, а–я, Ё/ё, «», —, –, …,
-№, the combining accent U+0301 and the no-break space are all present. The palette and fonts were taken from the
-earlier mock-up (docs/mockup/NOTES.md) by the owner's decision of 2026-11-14.
+№, the combining accent U+0301 and the no-break space are all present. The palette and fonts come from the app's original static mock-up.
 
 Merriweather (book text, book titles)
   License: SIL Open Font License 1.1 - Merriweather-OFL.txt
@@ -14,8 +13,7 @@ Merriweather (book text, book titles)
 
 Roboto (interface)
   On Android this is the system font. Bundled so that the web prototype and test goldens look like the phone
-  and do not download the font from the network. In the real app it can be removed from pubspec.yaml - the
-  owner's decision.
+  and do not download the font from the network. In the real app it can be removed from pubspec.yaml.
   License: SIL Open Font License 1.1 - Roboto-OFL.txt (from google/fonts, ofl/roboto)
   Source: https://github.com/googlefonts/roboto-3-classic/releases/tag/v3.016, Roboto_v3.016.zip,
           directory android/static

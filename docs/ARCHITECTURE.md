@@ -1,12 +1,9 @@
 # Architecture
 
-Version 3 of 2026-11-14: after the review of spec 001 ([reviews/CODEX_REVIEW_SPEC_2026-11-14.md](reviews/CODEX_REVIEW_SPEC_2026-11-14.md));
-supplemented after the mock-up review ([reviews/CODEX_REVIEW_MOCKUP_2026-11-14.md](reviews/CODEX_REVIEW_MOCKUP_2026-11-14.md)).
-Version 2 followed the architecture review ([reviews/CODEX_REVIEW_ARCH_2026-11-14.md](reviews/CODEX_REVIEW_ARCH_2026-11-14.md))
-and the measurement of Gemini latency ([GEMINI_TTS.md](GEMINI_TTS.md), section "Latency and synthesis speed"). It
-describes the first version of the app from [CONCEPT.md](CONCEPT.md): Flutter, Android, a single user.
+How the app is built: Flutter, Android, a single user, no server. Gemini latency and synthesis speed are measured in
+[GEMINI_TTS.md](GEMINI_TTS.md), section "Latency and synthesis speed".
 
-The **[measurement]** mark stands where a number still awaits measurement on the phone; next to it are the starting
+The **[measurement]** mark stands where a number still awaits measurement on a device; next to it are the starting
 value and what it is derived from.
 
 Package names are candidates. Versions and the choice itself are confirmed at installation against current
@@ -24,7 +21,7 @@ documentation; each package is hidden behind its own module.
 | A6 | A segment's audio is stored under a name that is a fingerprint of the text and the voice profile | a repeat is free; a change of voice does not confuse old with new |
 | A7 | The player plays ready files; the synthesis queue keeps a continuous reserve ahead | the network and Gemini are decoupled from playback; a network failure is not heard while there is reserve |
 | A8 | Every asynchronous operation belongs to a listening session | a response that arrives after a pause, a chapter change or a voice change does not touch the player or the position |
-| A9 | Everything platform-specific is in one module | the rest is tested in WSL without a phone |
+| A9 | Everything platform-specific is in one module | the rest is tested on a workstation or in CI without a phone |
 | A10 | No state or dependency-injection frameworks | three screens and one player; `ChangeNotifier` and constructor passing are enough |
 
 ## 2. Modules
@@ -88,7 +85,7 @@ Note      { id, blocks[] }
 **Speech text** is the pure function `speechText(block)`: the block's text without the `noteRef` ranges and without
 the stress mark U+0301. Together with the text it returns the mapping of offsets back into `Block.text`. A block whose
 speech text is empty or contains no letter and no digit ("* * *", "…", footnotes only) is not read aloud: it creates
-no segment and does not go to Gemini as a request (a refinement from the 2026-11-15 review). The fingerprint is
+no segment and does not go to Gemini as a request. The fingerprint is
 computed from the speech text.
 
 **Chapters are a linear partition.** Rules common to all formats:
@@ -147,8 +144,8 @@ and encryption of unused resources are ignored, an encrypted picture is not show
   considered unknown: they are part of the format and are expanded into characters;
 - an XML file is declared UTF-8 but contains invalid sequences: the whole file is read as windows-1251.
 
-Any other XML error is a refusal "Couldn’t read the book" with the technical reason. A new kind of damage found on the
-owner's book (section 9) is added the same way: by a general rule and a sample.
+Any other XML error is a refusal "Couldn’t read the book" with the technical reason. A new kind of damage found on a real
+book (section 9) is added the same way: by a general rule and a sample.
 
 ## 4. Storage
 
@@ -223,15 +220,14 @@ Narration survives re-parsing by itself: it is tied to the text.
   that was sounding (6.1).
 - **The reading position has one owner.** While listening is not active (`idle`), the reading position is written by
   the screen: the start of the first line on the screen. While it is active (any state except `idle` and `stopped`),
-  only by `NarrationController`: the estimate of the sounding place inside a segment (a refinement of 2026-11-15: this
-  is how the prototype and the real controller behave; it is written on a block change, on pause, stop and "Close",
-  not on every player event). A page that the user turns to themselves meanwhile is a temporary state of the screen and
+  only by `NarrationController`: the estimate of the sounding place inside a segment (it is written on a block change,
+  on pause, stop and "Close", not on every player event). A page that the user turns to themselves meanwhile is a temporary state of the screen and
   does not go to the file.
 - **The listening place is written only by `NarrationController`**, at the start of each segment. Pause, stop, "Close"
   and an app restart do not erase it; deleting a book deletes it together with the book. The screen never writes it.
 - **The fraction of the book and the chapter title for the shelf are derived from the position by `Library` itself**:
   whoever recorded the position, the shelf shows the chapter and the fraction of that place.
-- **"Finished" (FR-L4) is a separate fact in `state.json`, not derived from the recorded position.** It is set by
+- **"Finished" is a separate fact in `state.json`, not derived from the recorded position.** It is set by
   showing the last page (including the first layout of a one-page book) and by the end of listening; it is cleared only
   by showing a page earlier than the last one, by turning, the slider, the table of contents or following the voice. A
   re-layout (font, panel) and re-listening on the last page do not clear it. While it is set, the fraction on the shelf
@@ -240,13 +236,13 @@ Narration survives re-parsing by itself: it is tied to the text.
   the reading position is the place on the screen: the sounding place (the estimate from following) if the screen
   followed the voice; the start of the page if the user turned pages themselves. The panel goes away, the page becomes
   longer and is recomputed so that this place stays on the screen, not from the start of the previous page: otherwise
-  the recomputation takes the screen back to where the sounding place is no longer (the owner's remark of 2026-11-14).
+  the recomputation takes the screen back to where the sounding place is no longer.
   After that the reading position is written by the screen; the listening place remains. On the transition to `stopped`
   the screen first shows the page with the saved position (turns following on) and gets the right to write the
   position only at the user's next explicit move: turning, going through the table of contents, or the slider. Such a
   move with the `stopped` panel open turns following off, as during sound: a re-layout and "Close" after it keep the
   place chosen by the reader, not the stop place.
-- **"Listen" from `idle`** (FR-P3; the owner's remark of 2026-11-14). The screen only reports the visible page to the
+- **"Listen" from `idle`.** The screen only reports the visible page to the
   controller, its start and end; the place is chosen by `NarrationController`:
   1. the listening place is on this page: continue from it;
   2. otherwise from the first sentence that begins on the page; the tail of a sentence from the previous page is not
@@ -265,8 +261,7 @@ Narration survives re-parsing by itself: it is tied to the text.
   estimated proportionally: the fraction of the file's time played, applied to the length of the segment's text.
   Numbers, abbreviations and pauses sound out of proportion to their length, so on a segment of several pages the page
   may turn earlier or later than the voice. There is no word-by-word highlighting and no exact place.
-- **What turns following on and what turns it off** (rule a of the user-journey audit, accepted by the owner
-  2026-11-14). It is turned on by any action with which the user themselves starts or changes the sound's place:
+- **What turns following on and what turns it off.** It is turned on by any action with which the user themselves starts or changes the sound's place:
   "Listen" (including after a pause and from the error panel), "Read from here", the player's "previous" and "next",
   choosing a chapter in the table of contents, "To current spot". **It is turned on by a controller event, not by a
   wrapper screen:** `NarrationController` keeps a counter of the user's explicit commands that start or move the sound,
@@ -276,7 +271,7 @@ Narration survives re-parsing by itself: it is tied to the text.
   slider, with any open player panel of this book, including in `stopped`; the voice is not interrupted. A finger
   gesture turns it off only when it really changed the page: the start of a drag by itself changes nothing, a small
   drag with a return to the same page and a cancelled gesture do not either; while the gesture is going on and the
-  page has not settled after it, the voice does not turn the page. An exception (decision C of the gesture audit): a
+  page has not settled after it, the voice does not turn the page. An exception: a
   finger that landed on the page during an automatic turn after the voice has grabbed it: following is turned off even
   if the page returned to the previous one: otherwise the page being finished cannot be held. The slider turns following
   off only if it is released on another page; touching the thumb without moving changes nothing. Choosing in the table
@@ -284,24 +279,23 @@ Narration survives re-parsing by itself: it is tied to the text.
   current one; the voice then drives the page on: the transition does not count as manual turning.
 - **While a paragraph is selected** for "Read from here", the page does not move away after the voice: the button waits
   for a press. Once the selection is cleared, the screen catches up with the voice. The selection is cleared on any page
-  change: by a gesture, a tap, the slider, the table of contents, the voice; there is no invisible selection (decision
-  B of the gesture audit).
+  change: by a gesture, a tap, the slider, the table of contents, the voice; there is no invisible selection.
 - **What turns pages.** Only a gesture whose horizontal shift exceeds the vertical one at the moment of recognition
   (the angle to the horizontal is less than 45°). A predominantly vertical gesture does nothing: the vertical
   recognizer sits deeper than the turning recognizer, sees every movement first and takes the gesture when the finger
-  has gone up or down farther than the touch threshold and farther than sideways (decision D). A tap on a third or a
+  has gone up or down farther than the touch threshold and farther than sideways. A tap on a third or a
   swipe during the animation of the previous transition is not lost.
 - **Re-layout** (font, screen size, a change of the player panel's height, including from the download row; a theme
   change does not cause it): the anchor is the held paragraph selection, if there is one; otherwise, if the screen
   follows the voice, the voice's place (sounding, pause place, stop place); otherwise the start of the visible page.
   While the layout is being recomputed, the screen does not turn pages: the page does not jerk back and forth. A
   gesture over the previous layout is lost together with it. The anchor answers the question "what must stay on the
-  screen", not "what does the page start with" (a refinement of 2026-11-15): if the held place lies on the shown page,
+  screen", not "what does the page start with": if the held place lies on the shown page,
   the new layout is computed from the start of that same page: the text above the sounding paragraph stays; if the
   place has left the first page, the next one, on which it lies, is shown. The layout is computed from the place itself
   only when it was not on the shown page (opening a book, the table of contents, the slider, "To current spot",
   catching up with the voice).
-- **The layout is computed from a place, not from the start of the book** (2026-11-15): opening at a saved position and
+- **The layout is computed from a place, not from the start of the book**: opening at a saved position and
   any transition show the page at once, however much text lies before it; forward, pages are completed in portions,
   backward, as needed, gathering pages from the start place toward the start of the chapter (below). This is exactly
   why there are no page numbers. The layout's start place is always the start of a line that the reader has already
@@ -309,38 +303,33 @@ Narration survives re-parsing by itself: it is tied to the text.
   slider, the end of the book, a voice place off the shown page, "To current spot") the layout is computed from the
   start of the block with the target, and the page of it on which the target lies is shown. A page that begins in the
   middle of a word or consists of a single character does not occur.
-- **A return to an already seen place shows the same page** (the owner's remark of 2026-11-15: pause → turning →
-  "resume" returned to a page where the sounding fragment stood at the top although it had been in the middle; this is
-  disorienting). If the target of a transition (the voice's place, "To current spot", a return after turning) lies on
+- **A return to an already seen place shows the same page** (otherwise pause → turning → "resume" would return to a
+  page where the sounding fragment stands at the top although it had been in the middle, which is disorienting). If the target of a transition (the voice's place, "To current spot", a return after turning) lies on
   any already computed page of the current layout, exactly that page is shown, with the same text position; the layout
   is computed from the place or from the start of the block only when the target is on no computed page and is not
   near.
-- **A near target continues the previous layout** (the owner's question of 2026-11-15: "why can't we keep that view with
-  the text that was before turning back?"). A programmatic target (the voice's place, the player's "previous/next",
+- **A near target continues the previous layout** (the view with the text that was before turning back is kept). A programmatic target (the voice's place, the player's "previous/next",
   "resume", "To current spot") in the same chapter and no farther than 30 000 characters from the edge of the computed
   pages (`_nearbyLayoutChars`) does not start a new layout: the previous one is completed up to the target, and the page
   of it on which the target lies is shown. The sounding paragraph therefore need not stand at the first line of a page,
   and the pages behind stay those that the reader saw. A far target, another chapter, the table of contents and the
   slider: a layout from the place.
-- **The pages before the layout's start place are gathered backward from it** (the owner's remark of 2026-11-15: after
-  "next", turning back showed a page of a few lines). Each such page is full and ends where the next one begins; a
+- **The pages before the layout's start place are gathered backward from it** (otherwise, after
+  "next", turning back would show a page of a few lines). Each such page is full and ends where the next one begins; a
   shortened page before the start place no longer exists. At the start of a chapter the remaining lines may not suffice
   for a page; then the chapter's first page is laid out forward from the start of the chapter, full, and its last few
   lines are repeated on the second; an overlap is possible only at this boundary. A place in the overlap is looked for
   on the second page, except when the reader stands on the first.
-- **The player panel's height is constant** (2026-11-15, from two independent reviews of the reading screen). While the
+- **The player panel's height is constant.** While the
   panel is open in the states with control buttons (`preparing`, `playing`, `waiting`, `paused`), its height depends
-  neither on following, nor on audio preparation, nor on the system bars: "To current spot" is an icon in the top row
-  (the owner's decision), the state caption ("Preparing the voice…", "Waiting for connection…") is in the same row, on
-  one line with an ellipsis, the bottom inset is a stable maximum. The reason: any change of height changed the page
-  size and re-laid the text: at every "next", at the first turning, on a return to the voice; hence four remarks of
-  the owner in one day. Only the error panel, "End of the book" and the chapter download row may change the height; for
+  neither on following, nor on audio preparation, nor on the system bars: "To current spot" is an icon in the top row, the state caption ("Preparing the voice…", "Waiting for connection…") is in the same row, on
+  one line with an ellipsis, the bottom inset is a stable maximum. The reason: any change of height changes the page
+  size and re-lays the text: at every "next", at the first turning, on a return to the voice. Only the error panel, "End of the book" and the chapter download row may change the height; for
   them the usual "a re-layout keeps the start of the current page" applies.
 - **Following is turned off only when the page has really changed**, not at the moment a not-yet-computed page is
   requested. The reader's taps and swipes are not lost: neither because of waiting for the computation nor because of an
   audio event.
-- **The voice itself reached the shown page: following turns on** (added 2026-11-15 when fixing the page return;
-  approved by the owner the same day): the reader has paged ahead, the sound goes on, and the sounding place has
+- **The voice itself reached the shown page: following turns on** : the reader has paged ahead, the sound goes on, and the sounding place has
   entered the page on the screen: from then on the screen again turns pages after the voice, and the "To current spot"
   button disappears.
 - A tap on a third of the page during the animation of the previous transition is not lost: the previous transition is
@@ -401,7 +390,7 @@ segment is ready if the storage has its whole file or all of its parts. If it is
 requested; if there are no parts, the whole segment, and if it is a start segment, in two parts.
 
 **Segment parts.** The first is the smallest number of whole sentences from the start of the segment that gives at
-least `firstPartMin` = 80 characters (a refinement from the 2026-11-15 review: a first sentence like "— Да." ("'Yes.'")
+least `firstPartMin` = 80 characters (a first sentence like "— Да." ("'Yes.'")
 gave a second of audio and eight seconds of silence; a request is never shorter than ≈ 3.5 s). If the first sentence is
 longer than 200 characters, it is split by rule 2 with a limit of 200, and the first chunk becomes the first part. The
 second is the remainder. An empty remainder, or a segment shorter than `firstPartMin`: one request. Each part is stored
@@ -453,7 +442,7 @@ The queue knows the current segment and the end boundary of listening and keeps 
 - **The reserve is continuous ready audio from the current place.** Segments beyond the first unready one do not count
   toward the reserve. The reserve is measured in listening time: seconds of audio divided by the player's speed.
   Synthesis goes on while the reserve is below the target. The target is 120 s **[measurement]**.
-- **The purchase limit is all the audio ahead, not only the continuous one** (review of 2026-11-15). A new listening
+- **The purchase limit is all the audio ahead, not only the continuous one.** A new listening
   request does not begin if the audio ahead of the current place, ready and already requested, including audio beyond
   an unready segment, has reached the reserve target. Otherwise, with a segment that fails again and again, the queue
   would buy the book to the end without playing a second. The player's list is also appended with audio only up to the
@@ -515,7 +504,7 @@ AudioStore.bytesForBook(bookId) / totalBytes / removeBook(bookId) / clearAll()
   finishes, a rename. `has` sees only ready files.
 - A ready file that cannot be read (the duration cannot be determined, the player does not play it) is deleted and
   counts as unready: the segment is requested again once; a second failure is a stop with a technical error at this
-  segment, without skipping over the text (review of 2026-11-15).
+  segment, without skipping over the text.
 - If a write fails, it is retried with the same PCM while it is in memory, with no new request to Gemini. If the
   process is killed between the response and the write, the paid response is lost; this is an accepted limitation, as in
   the studio.
@@ -530,8 +519,7 @@ AudioStore.bytesForBook(bookId) / totalBytes / removeBook(bookId) / clearAll()
   buttons.
 - A call, foreign audio and unplugged headphones pause (`audio_session`). The user resumes by themselves; there is no
   automatic resumption.
-- Speed is changed by the player; a speed change makes no requests. "Previous" and "next" move by paragraphs (the
-  owner's decision of 2026-11-15, after the first listening: moving by segments is confusing, sometimes several
+- Speed is changed by the player; a speed change makes no requests. "Previous" and "next" move by paragraphs (moving by segments is confusing: sometimes several
   sentences within a paragraph, sometimes several lines at once): "next" goes to the start of the next readable block,
   "previous" to the start of the current block, and if the sound is already at its start, to the start of the previous
   one. "At the start" means: by the place estimate, less than 3 seconds have sounded from the start of the block
@@ -569,7 +557,7 @@ screen subscribes to its state and decides nothing itself.
 | `playing` | sound is going | "playing" | yes |
 | `waiting` | the reserve ran out, retries are in progress | "playing", loading | yes |
 | `paused` | a pause by the user, by an interruption or by the timer | "paused" | yes, the notification is not removed (`androidStopForegroundOnPause: false`) |
-| `stopped` | the reason is "error" or "end of the book" | no session: the notification disappears, the reason is on the reading screen (2026-11-15: the `audio_service` package cannot keep a card with text without a foreground service; we did not replace its code) | no |
+| `stopped` | the reason is "error" or "end of the book" | no session: the notification disappears, the reason is on the reading screen (the `audio_service` package cannot keep a card with text without a foreground service, and its code is not replaced) | no |
 
 Transitions:
 
@@ -599,7 +587,7 @@ any ──"Close", closing the book──► idle
   row (section 5) and the voice chip stays; in `stopped` it is absent: in the error panel, "Listen" returns to the
   voice's place. From `stopped` a new session is started only by "Listen" and "Read from here"; "previous" and "next"
   (including from the notification) do nothing there.
-- The end of the book reached by listening makes the book finished (FR-L4): the controller sets the separate "finished"
+- The end of the book reached by listening makes the book finished: the controller sets the separate "finished"
   fact (section 5), and neither "Close" nor re-listening on the last page clears it.
 - **The service becomes active at the moment "Listen" is pressed**, while the app is on the screen, and audio focus is
   requested after it starts. `preparing` and `waiting` are published as "playing, loading", not as a pause: otherwise
@@ -645,7 +633,7 @@ new download and new probes are again visible in the volume of the book and of a
 ### 6.8 Voice probe
 
 - Opening the voice selection screen pauses listening.
-- The probe's phrase and style follow the book's language, from the table in the `tts` module (FR-T7); for the app's
+- The probe's phrase and style follow the book's language, from the table in the `tts` module; for the app's
   voice, the interface language. The probe is narrated with the **full current profile** (6.2): voice, model, style.
 - The probe plays through a separate short player, not through the listening list.
 - The audio is in `samples/<fingerprint>` (section 4); the fingerprint is computed from the phrase and the full
@@ -665,9 +653,8 @@ The `platform` module is the only place with Kotlin code and the channels to it:
 
 Permissions: internet; the foreground service and its "media playback" type (`FOREGROUND_SERVICE`,
 `FOREGROUND_SERVICE_MEDIA_PLAYBACK`); notifications (`POST_NOTIFICATIONS`). The app's only notification is the media
-session card, which Android 13+ shows without the notification permission (the media-session exemption; seen on the
-owner's phone on 2026-11-17 with the permission denied: the card with working buttons in the shade, the service in the
-foreground). Without the declared permission, though, Android shows the app's notifications as "Blocked" and its
+session card, which Android 13+ shows without the notification permission (the media-session exemption; observed on a phone with the permission denied: the card with working buttons in the
+shade, the service in the foreground). Without the declared permission, though, Android shows the app's notifications as "Blocked" and its
 switch in the system settings cannot be turned on. So the permission is declared and asked once, when listening starts
 for the first time (`NotificationPrompt` in `playback`, the request through the `platform` channel
 `audiobook_reader/notification_permission`, the flag `notificationsAsked` in the settings). Playback does not wait for
@@ -676,11 +663,11 @@ access to shared storage, contacts or location.
 Unencrypted HTTP is forbidden; the app contacts only `generativelanguage.googleapis.com`.
 
 The statements of this section about Android's behavior and of section 6.6 about the service are from the
-documentation; on the owner's phone they are checked by the manual checklist (section 9).
+documentation; on a phone they are checked by hand (section 9).
 
-The minimum Android version is 12 (`minSdk 31`); the owner's phone is a Samsung Galaxy S26 Ultra (spec 001, section 1).
+The minimum Android version is 12 (`minSdk 31`).
 
-**Orientation is portrait only** (spec 001, D10; decision F of the gesture audit). It is fixed in the manifest
+**Orientation is portrait only.** It is fixed in the manifest
 (`android:screenOrientation="portrait"`) and in code (`SystemChrome.setPreferredOrientations` at startup). There is no
 landscape in the first version: the camera cutout at the side and the "home" gesture zone are unresolved in landscape.
 A window-size change (split screen) recomputes the layout, the reading place is kept (section 5).
@@ -694,9 +681,9 @@ A window-size change (split screen) recomputes the layout, the reading place is 
   for the whole run of the app and are created in `app`.
 - Dependencies are passed into constructors. There is no code generation: reading and writing JSON for a few classes is
   written by hand. The only exception is the interface-string classes generated by `flutter gen-l10n` from ARB (part of
-  the Flutter tool, it runs by itself on `pub get`, tests and build; the owner's decision of 2026-11-14).
+  the Flutter tool, it runs by itself on `pub get`, tests and build).
 - The interface strings are in the ARB files `lib/screens/l10n/app_<language>.arb` in five languages (ru, en, pl, de,
-  uk; Ukrainian added by the owner's decision of 2026-11-17); the language is the phone's if it is one of the five,
+  uk); the language is the phone's if it is one of the five,
   otherwise English; a choice in the settings takes priority. The system Material labels are the
   `GlobalMaterialLocalizations` delegates from `material_ui`.
 - Book parsing at adding runs in a separate isolate: the shelf does not freeze.
@@ -705,14 +692,13 @@ A window-size change (split screen) recomputes the layout, the reading place is 
 
 - The table of contents, text appearance, voice, speed and timer open over reading and do not close the book.
 - The table of contents does not stop the sound. The "Voice" screen pauses listening (6.8).
-- **The system "Back" on the reading screen** (spec 001, D11; decision J of the gesture audit, replaces rule f of the
-  journey audit): 1) clears the paragraph selection; 2) closes a sheet, dialog, footnote; 3) if the reading panels are
+- **The system "Back" on the reading screen:** 1) clears the paragraph selection; 2) closes a sheet, dialog, footnote; 3) if the reading panels are
   hidden, shows them, and the book is not closed; 4) if the panels are shown, closes the book: listening → `idle`, the
   sleep timer cleared (6.6). During listening it is the same: the first "Back" shows the header and the slider above
   the player panel, the sound goes on. **The reason is the Android edge gesture:** with gesture navigation a swipe from
   the screen edge is "Back"; a reader who turns pages from the edge would otherwise close the book and cut off the
-  sound. The "Back" arrow in the reading header closes the book at once. Checked only on the phone (spec 001, FR-P9).
-- **Protection against a follow-up tap** (spec 001, D12; decision A of the gesture audit). After the layer under the
+  sound. The "Back" arrow in the reading header closes the book at once. Checked only on a phone.
+- **Protection against a follow-up tap.** After the layer under the
   finger has changed (reading bottom panel ↔ player panel, the player panel's view (controls, error, end of the book),
   the download row, a sheet, dialog or screen over reading closed, a sheet opened), the new controls and the page under
   them do not accept taps for `layerSettleTime` = 350 ms. There is one mechanism: the reading screen absorbs taps after
@@ -731,22 +717,22 @@ A window-size change (split screen) recomputes the layout, the reading place is 
 
 | What | By what | Where |
 |---|---|---|
-| parsers: each rule and each of the three kinds of damage is a sample with the exact expected text of blocks, chapters and footnotes; format detection; the linearity of chapters; speech text; splitting into segments and the correspondence list; the fingerprint | unit tests | WSL, CI |
-| the Gemini client: the real class with a dummy key and a fake HTTP on responses recorded in the studio's shape | unit tests | WSL, CI |
-| pagination, including a chapter of hundreds of thousands of characters | tests with a bundled font | WSL, CI |
-| queue, sessions, states: a late response after a pause and a chapter change, two identical paragraphs, an error of the nearest segment with far ones ready, the end of the player list before the end of the book, the readiness rule and parts, the group tail, a consumer of someone else's request, deletion and clearing during a request, a probe and "Download chapter" in the common limit, the timer on a fake clock; "Listen" from pause and "previous/next" without ready audio go through `preparing`/`waiting`, not straight to `playing`; a late result of a request or of a disk write after "Close", deletion and a session change, by a double to which the response is returned after a new command | tests with `FakeTtsEngine` (controllable delays and errors) and a fake player | WSL, CI |
-| storage: a killed adding, an unfinished audio file, simultaneous writes of spending | unit tests | WSL, CI |
-| screens | screenshots against a golden: the owner approves the screens on the phone, after which their screenshots are recorded as the golden and from then on protect against regressions; they are not compared with the FigCraft mock-up automatically | WSL, CI |
-| background and waiting with the screen off, a pause with the screen off and "Listen" from the lock screen, the headset, a call during waiting and during sound, "Open with", the codec and the file joins, appending to the player list, a second build on top of the first | the manual checklist `docs/DEVICE_CHECKLIST.md`, created at stage 2 of spec 001 before its acceptance SC-2 | the owner's phone |
+| parsers: each rule and each of the three kinds of damage is a sample with the exact expected text of blocks, chapters and footnotes; format detection; the linearity of chapters; speech text; splitting into segments and the correspondence list; the fingerprint | unit tests | workstation, CI |
+| the Gemini client: the real class with a dummy key and a fake HTTP on responses recorded in the studio's shape | unit tests | workstation, CI |
+| pagination, including a chapter of hundreds of thousands of characters | tests with a bundled font | workstation, CI |
+| queue, sessions, states: a late response after a pause and a chapter change, two identical paragraphs, an error of the nearest segment with far ones ready, the end of the player list before the end of the book, the readiness rule and parts, the group tail, a consumer of someone else's request, deletion and clearing during a request, a probe and "Download chapter" in the common limit, the timer on a fake clock; "Listen" from pause and "previous/next" without ready audio go through `preparing`/`waiting`, not straight to `playing`; a late result of a request or of a disk write after "Close", deletion and a session change, by a double to which the response is returned after a new command | tests with `FakeTtsEngine` (controllable delays and errors) and a fake player | workstation, CI |
+| storage: a killed adding, an unfinished audio file, simultaneous writes of spending | unit tests | workstation, CI |
+| screens | screenshots against a golden: a screen is approved on a phone, after which its screenshot is recorded as the golden and from then on protects against regressions | workstation, CI |
+| background and waiting with the screen off, a pause with the screen off and "Listen" from the lock screen, the headset, a call during waiting and during sound, "Open with", the codec and the file joins, appending to the player list, a second build on top of the first | a manual check | a phone |
 
 - The tests contain no real network transport: they do not call Gemini.
 - The book samples in `test/fixtures/` are our own small files, one per parsing rule, with a "fires / must stay silent"
   pair. Other people's books are not put into the repository.
-- The owner's real books are in `test/local_books/` (outside git). A smoke test parses each of them, checks the
+- Real books for local checks go into `test/local_books/` (outside git). A smoke test parses each of them, checks the
   linearity of chapters and is skipped if the folder is absent.
 - CI: the analyzer, the tests, an APK build as a check that the project builds.
-- **The APK for the phone is built locally with one permanent signing key**, which is kept outside the repository. CI
-  builds are signed with another key and cannot be installed over an installed app.
+- **A local APK for one's own phone is built with one permanent signing key**, kept outside the repository. CI builds
+  are signed with the debug key and cannot be installed over an app signed with the permanent key.
 
 ## 10. What the architecture deliberately lacks
 
@@ -754,12 +740,11 @@ A window-size change (split screen) recomputes the layout, the reading place is 
 - A state framework, a dependency container, code generation (except gen-l10n for the interface strings, section 8).
 - An embedded browser for showing the book.
 - A second narration engine. `TtsEngine` is an interface for the sake of fake synthesis in the tests; the Android
-  system voice was rejected by the owner for the first version.
+  system voice is not used.
 - **Playing Gemini's streaming response.** A measurement showed that the stream gives the first sound after 2.1 s
   against ≈ 5 s for a start segment. But to take advantage of this, the audio would have to be played before the file is
   ready: the player's source, the notion of a ready segment, the queue, the reserve accounting and the recovery from a
-  break in the middle of a response all change. Three seconds is not worth it until the owner says otherwise after using
-  the app.
+  break in the middle of a response all change. Three seconds is not worth it unless use of the app shows otherwise.
 - Word-by-word highlighting and the exact place inside a segment: Gemini does not return timestamps (5).
 - Page numbers: only the fraction of the book is shown (5).
 - Automatic resumption after a call and other interruptions (6.6).
@@ -768,16 +753,15 @@ A window-size change (split screen) recomputes the layout, the reading place is 
 
 ## 11. What still awaits measurement
 
-Paid measurements follow the `AGENTS.md` rule, "Money": a small one (cents) is done without asking the owner, a larger
-one with his consent and an estimate named in advance. Latency from the work computer over a wired network was measured
-on 2026-11-14 ([GEMINI_TTS.md](GEMINI_TTS.md)); below is the rest.
+Paid measurements are kept small (a few short requests, cents); tests never call Gemini. Latency from a workstation over
+a wired network is measured in [GEMINI_TTS.md](GEMINI_TTS.md); below is the rest.
 
-| What | Where it is checked | Stage of spec 001 | What changes on a bad result |
-|---|---|---|---|
-| latency and synthesis speed on a mobile network | the work computer connected to the internet through the phone's hotspot; paid | 0 | `L`, `Lmin`, the reserve target |
-| two simultaneous requests: rate limits | the working environment; paid | 0 | the number of simultaneous requests |
-| a very short text in one request | the working environment; paid | 0 | the lower bound of the first part's length |
-| the codec: quality by ear, size, file joins | phone; a few paid paragraphs | 2 | the storage format, a pause between segments |
-| the service with the screen off during waiting and pause | phone, fake synthesis | 2 | the correspondence of the media-session states (6.6) |
-| appending to the `just_audio` list before and after it has been played out | phone, fake synthesis | 2 | the way the list is replenished |
-| opening time and memory on a book of several megabytes of text | phone, a synthetic book | 1 | splitting `book.json` by chapter |
+| What | Where it is checked | What changes on a bad result |
+|---|---|---|
+| latency and synthesis speed on a mobile network | a workstation connected to the internet through the phone's hotspot; paid | `L`, `Lmin`, the reserve target |
+| two simultaneous requests: rate limits | a workstation; paid | the number of simultaneous requests |
+| a very short text in one request | a workstation; paid | the lower bound of the first part's length |
+| the codec: quality by ear, size, file joins | phone; a few paid paragraphs | the storage format, a pause between segments |
+| the service with the screen off during waiting and pause | phone, fake synthesis | the correspondence of the media-session states (6.6) |
+| appending to the `just_audio` list before and after it has been played out | phone, fake synthesis | the way the list is replenished |
+| opening time and memory on a book of several megabytes of text | phone, a synthetic book | splitting `book.json` by chapter |

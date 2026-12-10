@@ -1,6 +1,6 @@
-// Decisions A–J of the gesture review of 2026-11-14 (docs/reviews/GESTURE_AUDIT_2026-11-14.md) and the paths the
-// reviewer did not cover: a second finger during a page flip, scrolling the table of contents, a dialog under the
-// system Back, a language change while a sheet is open. The reviewer findings are in gesture_*_test.dart.
+// Gesture decisions (follow-up tap protection, portrait only, system Back, vertical drags, a finger landing during an
+// automatic turn) and further paths: a second finger during a page flip, scrolling the table of contents, a dialog
+// under the system Back, a language change while a sheet is open. More gesture tests are in gesture_*_test.dart.
 
 import 'dart:math' as math;
 

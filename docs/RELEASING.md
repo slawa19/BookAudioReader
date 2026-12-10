@@ -66,7 +66,7 @@ choose; to do so, add `--source-digest <commit hash>`.
 
 What this proves and what it does not is described in [What the checks prove](#what-the-checks-prove).
 
-**(c) Signing certificate.** The APK is signed with the owner's permanent key. With the Android SDK build tools
+**(c) Signing certificate.** The APK is signed with the project's permanent key. With the Android SDK build tools
 (`apksigner`, in `build-tools/<version>/`):
 
 ```
@@ -101,8 +101,7 @@ Android's secure storage. Narration is billed by Google to that key. See [GEMINI
 
 ### Notices
 
-The app has no licenses page: the interface keeps only what a reader needs (owner decision, 2026-11-17; spec 003,
-D7). The third-party notices are in two places:
+The app has no licenses page: the interface keeps only what a reader needs. The third-party notices are in two places:
 
 - **Next to the APK**: `NOTICES.txt` in the release. It is not written by hand: the workflow extracts it from the
   very APK it publishes (`assets/flutter_assets/NOTICES.Z`, gzip), so it is the complete list that is shipped: the
@@ -121,10 +120,10 @@ The attestation and the signature (steps b and c) cover the APK. `NOTICES.txt` i
   refuses to release a commit that is not on `main`. It identifies where the file came from. It does not prove that the source at
   that commit is free of bugs or malicious code; the source is public and can be read.
 - **The signing certificate (c)** proves that the file is signed by the same key as earlier releases, that is, by the
-  same publisher. The key is held in GitHub Secrets and on the owner's machine.
+  same publisher. The key is held in GitHub Secrets and on the maintainer's machine.
 - **The checksum (a)** proves the download is intact.
 
-Bit-for-bit reproducibility is **not** claimed (spec 003, "Out of scope"). Two builds of the same commit are not
+Bit-for-bit reproducibility is **not** claimed. Two builds of the same commit are not
 guaranteed to give identical files, so nobody can verify the APK just by rebuilding and comparing hashes.
 
 ### Rebuild from the tag and compare contents

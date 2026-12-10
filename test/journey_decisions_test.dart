@@ -1,6 +1,5 @@
-// Rules a–k (accepted by the owner on 2026-11-14) for the gaps in the documents found by the user-journey review of
-// 2026-11-14 (docs/reviews/JOURNEY_AUDIT_2026-11-14.md), and two hypotheses the reviewer did not verify. The reviewer
-// findings are in journey_listening_test.dart, journey_shelf_test.dart, journey_download_test.dart.
+// Rules a–k for the gaps found by a walk through the user journeys, and two hypotheses that were not verified there.
+// The rest of the journey tests: journey_listening_test.dart, journey_shelf_test.dart, journey_download_test.dart.
 
 import 'package:audiobook_reader/library/library.dart';
 import 'package:audiobook_reader/playback/narration.dart';

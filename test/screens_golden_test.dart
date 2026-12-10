@@ -1,7 +1,6 @@
 // Prototype screenshots → docs/prototype/screens/*.png.
 // To regenerate: bash scripts/test.sh test/screens_golden_test.dart --update-goldens
-// These are prototype screenshots for the owner to review, not the approved golden (that one is recorded after
-// the screens are approved on the phone, AGENTS.md "Interface").
+// They are the goldens of this test: a visual change to a screen fails the comparison until they are retaken.
 
 import 'package:audiobook_reader/library/library.dart';
 import 'package:audiobook_reader/library/settings.dart';

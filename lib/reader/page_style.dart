@@ -8,7 +8,7 @@ const bookFontFamily = 'Merriweather';
 
 /// Page typography for one size step and one system font scale.
 ///
-/// Book text size = step × system scale (owner's decision 2026-11-14, FR-R6): the scale is applied
+/// Book text size = step × system scale: the scale is applied
 /// directly to the font size and line height here, so the text is further drawn with [TextScaler.noScaling].
 class PageStyle {
   PageStyle({required double fontSize, required double lineHeight, required TextScaler textScaler})

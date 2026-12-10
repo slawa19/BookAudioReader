@@ -9,7 +9,7 @@ import 'reader_sheets.dart';
 import 'services.dart';
 import 'voice_screen.dart';
 
-/// Settings are one screen (CONCEPT §3): key, voice, model, interface language, spent, space for narration.
+/// Settings are one screen: key, voice, model, interface language, spent, space for narration.
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key, required this.services, this.focusKey = false, this.openModel = false});
 

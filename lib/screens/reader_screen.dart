@@ -1476,7 +1476,7 @@ class ReaderScreenState extends State<ReaderScreen> {
     // to the writer (FR-P8). The panel goes away, the page becomes longer and is recomputed so that this place
     // stays on screen: if the screen was following the voice — the voiced place, otherwise — the start of the page that
     // the user flipped to themselves. Previously the page start was taken, and the recomputation took the screen back
-    // to where the voiced paragraph no longer was (owner's remark 2026-11-14). "Finished" is a separate fact and is not
+    // to where the voiced paragraph no longer was. "Finished" is a separate fact and is not
     // changed here.
     final place = (_following ? soundingPosition : null) ?? _pagePosition;
     _anchor = place;
@@ -2404,7 +2404,7 @@ class MostlyVerticalDragRecognizer extends VerticalDragGestureRecognizer {
       super.hasSufficientGlobalDistanceToAccept(pointerDeviceKind, deviceTouchSlop) && _moved.dy.abs() > _moved.dx.abs();
 }
 
-/// While "Download chapter" runs — a short row with the ready fraction and "Stop" (owner's decision 2026-11-14, FR-D2).
+/// While "Download chapter" runs — a short row with the ready fraction and "Stop".
 /// Always visible: in the page footer, in the bottom panel and in the player panel.
 class DownloadLine extends StatelessWidget {
   const DownloadLine({super.key, required this.task, required this.onStop});

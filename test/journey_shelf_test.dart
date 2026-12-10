@@ -20,7 +20,7 @@ void main() {
   testWidgets('listened and moved to another chapter via the table of contents → shelf: “Continue” names the chapter '
       'where I stopped',
       (tester) async {
-    // FR-L4 and CONCEPT §3: the “Continue” card shows the chapter of the reading position. During listening the
+    // The “Continue” card shows the chapter of the reading position. During listening the
     // position is written by the controller (A§5) — the chapter title must go together with it.
     final p = await pumpPrototype(tester, demoAcceleration: 1);
     await openKapitanskaya(tester, p); // the saved position is in chapter II

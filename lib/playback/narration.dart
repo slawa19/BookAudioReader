@@ -131,7 +131,7 @@ abstract class NarrationController extends ChangeNotifier {
   int get commandRevision;
 
   /// "Listen" without a session (`idle`), FR-P3. The screen only reports the visible page [page]; the place is chosen
-  /// by the controller (owner's remark 2026-11-14):
+  /// by the controller:
   /// 1. the saved listening place is on this page — from it;
   /// 2. otherwise — from the first sentence that starts on the page (the tail of a sentence from the previous page
   ///    is not read);

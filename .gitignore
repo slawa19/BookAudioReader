@@ -32,5 +32,10 @@ captures/
 .DS_Store
 Thumbs.db
 
-# the owner's books for local parser checks (spec 001, section 6)
+# real books for local parser checks (test/book_local_test.dart)
 test/local_books/
+
+# local-only working notes (never published)
+internal/
+AGENTS.md
+CLAUDE.md

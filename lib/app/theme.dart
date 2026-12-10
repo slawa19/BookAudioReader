@@ -3,8 +3,8 @@ import 'package:material_ui/material_ui.dart';
 
 import '../library/settings.dart';
 
-/// Palette tokens of the former mock-up (docs/mockup/NOTES.md, "Palette"). The palette and fonts are taken from the
-/// mock-up by the owner's decision 2026-11-14; only the components and composition are new.
+/// Palette tokens (see docs/prototype/README.md, "Palette"). The palette and fonts come from the app's original
+/// static mock-up; the components and composition are Material 3.
 class Palette {
   const Palette({
     required this.name,

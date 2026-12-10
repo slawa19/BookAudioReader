@@ -70,8 +70,8 @@ class _FreshLayerGuardState extends State<FreshLayerGuard> {
   Widget build(BuildContext context) => AbsorbPointer(absorbing: _absorbing, child: widget.child);
 }
 
-/// The first version is portrait only (gesture review decision F; spec 001, "Out of scope"). Also pinned
-/// in the Android manifest (`android:screenOrientation="portrait"`).
+/// The app is portrait only: the camera cutout at the side and the "home" gesture zone are unresolved in landscape.
+/// Also pinned in the Android manifest (`android:screenOrientation="portrait"`).
 const allowedOrientations = [DeviceOrientation.portraitUp];
 
 void lockPortrait() {

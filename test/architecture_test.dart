@@ -5,7 +5,7 @@ import 'package:audiobook_reader/app/theme.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
-/// Allowed direct imports between modules: ARCHITECTURE.md, section 2 (FR-E5).
+/// Allowed direct imports between modules: ARCHITECTURE.md, section 2.
 const allowed = <String, Set<String>>{
   'app': {'screens', 'reader', 'playback', 'library', 'tts', 'translation', 'audio', 'book', 'platform'},
   'screens': {'reader', 'playback', 'library', 'tts', 'translation', 'audio', 'book'},
@@ -119,8 +119,8 @@ void main() {
           'accent on background': (s.primary, s.surface),
           'text on button': (s.onPrimary, s.primary),
           'text on highlight': (s.onPrimaryContainer, s.primaryContainer),
-          // "secondary on highlight" (ink2 on hl) in sepia is 4.20, below the threshold. The palette is fixed by the
-          // owner, so this pair is not used in the UI: the label of the selected row is drawn in the ink colour.
+          // "secondary on highlight" (ink2 on hl) in sepia is 4.20, below the threshold. The palette is fixed,
+          // so this pair is not used in the UI: the label of the selected row is drawn in the ink colour.
           'text on panel': (s.onSurface, s.surfaceContainer),
           'secondary on panel': (s.onSurfaceVariant, s.surfaceContainer),
           'accent on panel': (s.primary, s.surfaceContainer),
