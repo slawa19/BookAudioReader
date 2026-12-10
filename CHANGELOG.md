@@ -9,7 +9,8 @@ Nothing yet.
 
 ## 0.2.0 — 2026-12-10
 
-The build number is 4.
+Published in [GitHub Releases](https://github.com/slawa19/BookAudioReader/releases/tag/v0.2.0) as
+`BookAudioReader-0.2.0.apk` with `SHA256SUMS`, `NOTICES.txt` and a build-provenance attestation. The build number is 4.
 
 ### Added
 
