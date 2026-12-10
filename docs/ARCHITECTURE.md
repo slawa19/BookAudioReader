@@ -1,7 +1,8 @@
 # Architecture
 
 How the app is built: Flutter, Android, a single user, no server. Gemini latency and synthesis speed are measured in
-[GEMINI_TTS.md](GEMINI_TTS.md), section "Latency and synthesis speed".
+[GEMINI_TTS.md](GEMINI_TTS.md), section "Latency and synthesis speed"; the shape of the translation and recap requests
+is in its section "Text requests: translation and recap".
 
 The **[measurement]** mark stands where a number still awaits measurement on a device; next to it are the starting
 value and what it is derived from.
@@ -22,7 +23,9 @@ documentation; each package is hidden behind its own module.
 | A7 | The player plays ready files; the synthesis queue keeps a continuous reserve ahead | the network and Gemini are decoupled from playback; a network failure is not heard while there is reserve |
 | A8 | Every asynchronous operation belongs to a listening session | a response that arrives after a pause, a chapter change or a voice change does not touch the player or the position |
 | A9 | Everything platform-specific is in one module | the rest is tested on a workstation or in CI without a phone |
-| A10 | No state or dependency-injection frameworks | three screens and one player; `ChangeNotifier` and constructor passing are enough |
+| A10 | No state or dependency-injection frameworks | a handful of screens and one player; `ChangeNotifier` and constructor passing are enough |
+| A11 | A translation is a separate cache layer keyed by the block number of the original; the book model is never rewritten | the position, the parsers and the fingerprints of the original narration stay as they are; a re-parse or a change of language discards only the cache (section 9) |
+| A12 | Translation is made per window on demand, with a finite retry budget, and every window is checked before it is stored | a model's answer is trusted only after a structural check; nothing half-valid reaches the page or the voice (section 9) |
 
 ## 2. Modules
 
@@ -43,20 +46,26 @@ audio, book — none
 
 | Module | Responsible for | Does not know about |
 |---|---|---|
-| `book` | the book model, the FB2 / EPUB / TXT parsers, format and encoding detection, the speech text | Flutter, the app's file system |
-| `library` | the shelf: adding, deleting, book folders; the sole writer of position, book settings and spending; app settings (theme, size, speed, voice, model, interface language) | screens, the player |
-| `reader` | pagination, drawing a page, highlighting | narration, the network |
+| `book` | the book model, the FB2 / EPUB / TXT parsers, format and encoding detection, the speech text, the paragraph direction (UAX #9) and grapheme-boundary helpers | Flutter, the app's file system |
+| `library` | the shelf: adding, deleting, book folders; the sole writer of position, book settings (voice, view mode, narration source) and spending; app settings (theme, size, speed, voice, model, interface language, translation language) | screens, the player |
+| `reader` | pagination (including the bilingual layout), drawing a page, highlighting, finding the text under a finger | narration, the network |
 | `tts` | the Gemini client, the voice profile, the fingerprint, splitting into segments, error classes, fake synthesis, the voice list and model prices | the player, files |
-| `translation` | the `TranslationEngine` port, Gemini/fake translation clients, `TranslationMemory`, sliding windows, markup escaping, validation, spoiler-free `RecapCoordinator`, quote helper/extraction, and disk translation/recap stores | Flutter, the player |
+| `translation` | the `TranslationEngine` port with the Gemini and fake clients, `TranslationCoordinator` (windows, retry budget, cancellation), `TranslationMemory`, markup escaping, validation, the spoiler-free `RecapCoordinator` with its engine port, quote selection and extraction helpers, and the disk stores of translations and recaps | Flutter, the player |
 | `audio` | the storage of segment and probe audio: write PCM, hand out a file, count and clear the space | Gemini, the book |
-| `playback` | the listening state, the synthesis queue, chapter download retry budget & wake lock, quote audio cache resolver (`quotes_cache/`), the voice probe, the link with the player and the media session, today's tariffs and spending by month | drawing |
-| `screens` | shelf, reading (including `文A` translation & recap sheets), quote builder, table of contents, voice, settings; the interface strings (ARB, `lib/screens/l10n/`) | HTTP, formats |
-| `platform` | Android code: AAC/Opus/MP4 encoders (`AacAudioEncoder.kt`, `QuoteMediaExporter.kt`), `FileProvider` quote sharing, receiving a file from another app | the app's logic |
+| `playback` | the listening state, the synthesis queue, narration of a translation (6.9), the retry budget and the screen wake lock of "Download chapter", the resolver of quote audio (`quotes_cache/`) and the quote exporter port, the voice probe, the link with the player and the media session, today's tariffs and spending by month | drawing |
+| `screens` | shelf, reading (including the translation and recap sheets), quote builder and fragment picker, table of contents, voice, settings; the interface strings (ARB, `lib/screens/l10n/`) | HTTP, formats |
+| `platform` | Android code: the AAC encoder (`AacAudioEncoder.kt`), the MP4 and Ogg-Opus quote exporter and the share sheet through `FileProvider` (`QuoteMediaExporter.kt`, `QuoteExportChannel.kt`), receiving a file from another app, the media session, notification permission | the app's logic |
 | `app` | dependency assembly, routes, theme | — |
 
 - `book`, `tts`, and `translation` are pure Dart without Flutter.
 - The interfaces of the encoder and of file receiving are declared in `audio` and `library`. `platform` implements
   them, `app` plugs the implementations in; apart from `app`, nobody depends on `platform`.
+- The quote exporter is a port of `playback` (`QuoteExporter`); `platform` does not implement it. `app` builds it from
+  the methods of the `platform` channel (`DelegatingQuoteExporter`), so `screens` export and share a quote without
+  knowing Android.
+- The translation and recap engines are ports of `translation` too. `app` creates the real ones with the current key
+  (`CurrentKeyTranslationEngine`, `CurrentKeyRecapEngine`, as for synthesis) or the fake ones, and passes them to the
+  coordinators.
 - `playback` saves the position and spending through `library` itself: with the screen off there are no screens.
 - `screens` takes only the used space from `audio`; only `playback` deletes audio (section 4).
 - The interface strings live in `screens`, not in `app`: the screens read them, and `screens` may not import `app`.
@@ -83,7 +92,9 @@ Note      { id, blocks[] }
 - Tables in the first version are turned into paragraphs, one per row.
 
 **Speech text** is the pure function `speechText(block)`: the block's text without the `noteRef` ranges and without
-the stress mark U+0301. Together with the text it returns the mapping of offsets back into `Block.text`. A block whose
+the stress mark U+0301 where it stands alone or follows a Cyrillic letter (an acute accent that is part of a decomposed
+letter of another script stays; the Gemini client still removes every U+0301 from the request text, 6.2). Together with
+the text it returns the mapping of offsets back into `Block.text`. A block whose
 speech text is empty or contains no letter and no digit ("* * *", "…", footnotes only) is not read aloud: it creates
 no segment and does not go to Gemini as a request. The fingerprint is
 computed from the speech text.
@@ -136,7 +147,7 @@ EPUB is rejected as protected only if `encryption.xml` encrypts at least one doc
 and encryption of unused resources are ignored, an encrypted picture is not shown.
 
 **Parsing tolerance is exactly three kinds of damage**, each with a small sample and the exact expected text of blocks
-(section 9):
+(section 10):
 
 - an unclosed tag: a closing tag closes all the tags opened after its pair; those unclosed by the end of the file are
   closed at the end;
@@ -145,7 +156,7 @@ and encryption of unused resources are ignored, an encrypted picture is not show
 - an XML file is declared UTF-8 but contains invalid sequences: the whole file is read as windows-1251.
 
 Any other XML error is a refusal "Couldn’t read the book" with the technical reason. A new kind of damage found on a real
-book (section 9) is added the same way: by a general rule and a sample.
+book (section 10) is added the same way: by a general rule and a sample.
 
 ## 4. Storage
 
@@ -160,12 +171,13 @@ books/<bookId>/
   cover.jpg
   images/<imageId>
   audio/<fingerprint>.<extension>
-  quotes_cache/<fp>.<extension>   LRU-bounded custom/split quote clips (reuses audio/ for exact whole blocks)
-  translations/<lang>/            cached ch_<n>.json, memory.json (written atomically before chapter), notes/<hash>.json
-  recaps/<lang>.json              cached spoiler-free chapter summaries (valid only when endBlock <= currentBlock)
+  quotes_cache/<fp>.<extension>   audio of quote clips whose text is not already in audio/ (at most 20 per book)
+  translations/<lang>/            ch_<n>.json translated blocks of a chapter, memory.json glossary, notes/<hash>.json
+  recaps/<lang>.json              cached chapter summaries (used only for chapters that end before the reading place)
 samples/<fingerprint>.<extension>   the audio of voice probes (6.8), shared by all books
-usage.json                        paid tokens by month and model
-tmp/                              unfinished things (including tmp/quotes/ and tmp/exports/); cleaned at startup
+usage.json                        tokens by month and model: audio and input (narration); input, output, cached input
+                                  (translation and recap)
+tmp/                              unfinished things (including tmp/quotes/ and tmp/quotes_card/); cleaned at startup
 ```
 
 - `bookId` is the first 12 characters of the sha256 of the source file. The same file is not added a second time but
@@ -190,14 +202,20 @@ tmp/                              unfinished things (including tmp/quotes/ and t
   requests and invalidates pending quote writes, waits only for the disk writes in flight and deletes at once. A Gemini
   response that arrives later for a deleted book or cleared narration: the spending is recorded, the audio/translation
   is discarded. "Clear narration" deletes `audio/` and `quotes_cache/` of all books and `samples/`.
-- App settings (voice, model, theme, font size, speed) are in the ordinary settings storage; the Gemini key is in the
-  protected one (`flutter_secure_storage`).
+- App settings (voice, model, theme, font size, speed, interface language, translation language) are in the ordinary
+  settings storage; the Gemini key is in the protected one (`flutter_secure_storage`).
+- **Translations and recaps are text, not narration.** They are deleted together with the book; "Clear narration" and
+  "Delete narration" leave them. A quote clip is audio: it is deleted with the book's narration (`quotes_cache/`).
+- **Files made for sharing a quote** (MP4, Ogg, PNG) are written by the Android side into the app's cache folder
+  `quotes_export/`, not into the folders above, and are handed to the share sheet through a `FileProvider`. Each export
+  first removes files older than an hour from that folder. The card image on its way to the MP4 encoder is a temporary
+  file in `tmp/quotes_card/`.
 - **Android backup is turned off for the whole app**: `allowBackup="false"` and data extraction rules
   (`dataExtractionRules`) that exclude everything, both cloud backup and transfer to another device. Books, positions,
   spending and the key do not go to the Google cloud.
 
 `book.json` is read and decoded outside the main isolate. The opening time of a large book and the memory are checked
-on a synthetic book (section 9); if a single file turns out to be heavy, the model is split by chapter: a replacement
+on a synthetic book (section 10); if a single file turns out to be heavy, the model is split by chapter: a replacement
 inside `library`.
 
 **The source is kept so that the book can be re-parsed after a parser fix**: a `parserVersion` in `book.json` older
@@ -215,6 +233,23 @@ Narration survives re-parsing by itself: it is tied to the text.
 - A page is a pair: a "start: block and offset" and an "end". A paragraph is carried across pages by line.
 - **There are no page numbers.** Only the fraction of the book by characters is shown.
 - There is no syllable hyphenation in the first version; left alignment.
+- **Three views of a book** (`ViewMode`, per book, in `state.json`): the original, the translation, the original and
+  the translation together ("bilingual"). In the last two the pagination receives a map from a block number to its
+  translated block and uses it in place of the original; a block that has no translation yet is drawn as the original.
+  The reading screen asks the coordinator for the windows it needs (9.2), redraws the pages when a chapter is updated
+  and shows a status pill while it waits or when a window failed (a tap on the pill retries).
+- **Bilingual layout.** A block that is read aloud and has a translation is two fragments: the original in a smaller
+  secondary style (0.88 of the font size and line height), then the translation in the page style. The two sides may
+  fall on different pages. A place in a bilingual layout is ordered by block, side and offset, so searching for the page
+  of a place takes the side as well (`pageOf`, `findPage`); highlighting and following use the side that is being
+  narrated.
+- **The offsets of a translated block count in the text that is shown.** The block number always refers to the original
+  book. While the view or the narration is a translation, the offset inside a block is an offset into the translated
+  text of that block; `Library` clamps an offset to the length of the original block only when both the view and the
+  narration are the original.
+- **The direction of a paragraph is decided per block** by the first strong character (UAX #9, `book/bidi.dart`), so a
+  block in a right-to-left script is laid out right to left, and a text selection and the quote picker follow the same
+  rule. Word, sentence and grapheme boundaries used by the selection are by Unicode script class, not by word lists.
 - **A position** is `{block, offset, charsBefore, anchorText}`. A book has two of them, both in `state.json`
   (section 4): the **reading position**, what is on the screen, and the **listening place**, the start of the segment
   that was sounding (6.1).
@@ -355,7 +390,9 @@ the speech text is computed for each block (section 3), then the rules are appli
    all the text and always makes progress.
 
    **A sentence boundary** is an end mark (`.` `!` `?` `…`), possibly closing quotes and brackets, then a whitespace
-   character, and two general rules by form, without word lists:
+   character, and two general rules by form, without word lists. The end marks that cannot be anything but an end
+   (`。` `！` `？` `｡` `؟` `।` `॥` `։`) also end a sentence with no whitespace after them, as in scripts that do not
+   separate sentences by spaces; closing and opening quotes and brackets include the CJK ones:
    - (i) a period after a one-letter word is not a sentence end: "г. Москве" ("in the city of Moscow"), "А. С. Пушкин"
      (a name with initials), "т. е." ("i.e.");
    - (ii) the next word (after the space, and if there is a dash with a space, after the dash) must begin with a capital
@@ -382,7 +419,7 @@ highlighting, following and the position translate a place in a segment into a p
 `L` = 600 and `Lmin` = 200 are starting values. They are derived from a measurement: a request to Flash takes
 ≈ 3.3 s + 0.016 s per character, the audio yields 0.066 s per character, that is, at 200 characters synthesis is twice
 as fast as the audio, and at 600 a request takes ≈ 13 s. They will be refined by a measurement on a mobile network
-(section 11). The numbers enter the result of the split, not the fingerprint: when they change, part of the old audio
+(section 12). The numbers enter the result of the split, not the fingerprint: when they change, part of the old audio
 simply stops being found.
 
 **Whether a segment is ready** is one rule for all consumers (start, continuous reading, "Download chapter"): a
@@ -418,7 +455,7 @@ client repeats in full what was proven in the studio: handling of 404 on the mod
 sample rate from the response, scrubbing the key from error texts.
 
 ```
-TtsEngine.synthesize(text, profile) → { pcm, sampleRate, usage }
+TtsEngine.synthesize(text, profile, {timeout}) → { pcm, sampleRate, usage }
   usage: { audioTokens, inputTokens? }
   errors: TemporaryTtsError (408, 429, 5xx, timeout, network) | TtsError (everything else; for 402, a top-up link)
           an error carries usage if it was in the response
@@ -426,7 +463,9 @@ VoiceProfile { model, voiceId, style }
 fingerprint(text, profile, audioFormat) → sha256
 ```
 
-- The client does not retry requests itself: it only marks a temporary error, the queue retries.
+- The client does not retry requests itself: it only marks a temporary error, the queue retries. An optional `timeout`
+  (the time left in a task's retry budget, 6.7) shortens the request's own timeout; a zero or negative one fails at once
+  as a temporary error.
 - Spending is accounted once: from the result or from the error.
 - `FakeTtsEngine` returns a tone of a length proportional to the text, with controllable delay and errors. All the
   tests and screen development use it.
@@ -606,11 +645,22 @@ any ──"Close", closing the book──► idle
 A queue task: the far boundary is the end of the current chapter, the goal is all its segments ready (the readiness rule,
 6.1) in place of the reserve. It is available both during listening and without it; it does not depend on the session
 and ends when the chapter is ready, on "Stop", on deleting the book, on "Clear narration" or on a permanent error (with
-Google's text). Retries of temporary errors go on while the task is active.
+Google's text).
+
+**Retries have a budget.** Temporary errors are retried with the growing delay of 6.3, but a task gives up with the
+error when it has spent 15 minutes of active retrying or failed 30 times in a row; one attempt is charged at most 90 s,
+and the remaining time shortens the timeout of the next request. Any new ready audio resets both counters. Time while
+the app is not on the screen is not charged. The limits are constants in `lib/playback/file_chapter_download.dart`; the
+same 15 minutes and 30 failures are given to each translation request of the chapter (9.2).
 
 In the first version it works while the app is on the screen; the screen does not go dark during that time. If the user
 leaves the app, it stops; on return, it continues from the first unready segment. A manual "Stop" cancels this
 continuation too.
+
+**With the narration source "translation"** (6.9) the task first translates the chapter window by window
+(`translateChapterAhead`, 9.2) and only then synthesizes it; the screen stays awake for both phases. Until the chapter
+is translated, the price estimate is computed from the length of the original text, and afterwards from the translated
+speech text.
 
 The price estimate before the start is computed over the chapter's unique missing fingerprints: after "Stop" and after
 an error it is the unready remainder, not the price of the whole chapter.
@@ -643,17 +693,51 @@ new download and new probes are again visible in the volume of the book and of a
   usual. A temporary error is retried while the voice selection screen is open.
 - A voice row has three visible probe states: waiting (including retries), sounding, an error with Google's text.
 
+### 6.9 Narrating a translation
+
+The **narration source** (`NarrationSource`: original or translation) is a per-book setting in `state.json`, separate
+from the view (section 5). When it is not set, it follows the view: the original view narrates the original, the
+translation and bilingual views narrate the translation. The sheet of the translation lets the reader choose them
+independently, for example to read the original and listen to the translation.
+
+- With the source "original" nothing changes: sections 6.1–6.7 as written.
+- With the source "translation" `NarrationController` does not split the book's text. Before it needs a segment, it asks
+  `TranslationCoordinator` for the window with the next block (`ensureBlockTranslated`, interactive, 9.2), takes
+  `TranslatedBlock.speechText` of the translated blocks (the display text without footnote marks, with an address
+  reduced to its host, without markdown marks and emoji) and splits it by the rules of 6.1. A chapter's blocks are
+  segmented from the chapter's start or from the earliest contiguous translated block, so the segments and their
+  fingerprints are the same as in "Download chapter" for the same chapter. A short-block group left open at the end of
+  the translated part waits for the next window and then joins its canonical group.
+- The fingerprint is computed from the translated text, so translated and original audio never mix. The reading style of
+  the profile is the one of the language being narrated (the translation language for a translation), from the table in
+  `lib/tts/book_language.dart` (English for a language that is not in it, such as Spanish). The audio goes to the same
+  `audio/` folder and obeys the same rules of readiness, reserve and spending.
+- A place is the original block number plus an offset in the translated text (section 5). Changing the narration
+  source or the translation language is a profile change: a new session at the sounding block (6.4) and the
+  translation requests of the old language are cancelled.
+- Re-translating the chapter that is being narrated invalidates its cache (9.4); the controller starts a new session at
+  the sounding block, so the old and the new wording are never mixed.
+- A translation error that is not retried, or that outlasts the retry budget, is handled like a permanent synthesis
+  error (6.3): the ready audio is played out, then the state is `stopped`; the panel names the cause by the typed reason
+  of the translation error (9.1). A temporary error is retried inside the budget, and the state stays `preparing` or
+  `waiting` meanwhile.
+
 ## 7. Platform
 
 The `platform` module is the only place with Kotlin code and the channels to it:
 
 - the encoder PCM → compressed file (`MediaCodec` + `MediaMuxer`);
 - receiving a file from another app ("Open with") and from the system file picker; the file is copied at once into the
-  temporary adding folder, permanent rights to the source are not requested.
+  temporary adding folder, permanent rights to the source are not requested;
+- the quote exporter (`QuoteMediaExporter`, channel `audiobook_reader/quote_export`, 9.6): a card image and a narrated
+  clip into an H.264 video with an animated waveform and the clip's audio (MP4); the clip transcoded to 48 kHz mono
+  Opus in an Ogg container (a Telegram voice message); a PNG written as is; and the share sheet (`ACTION_SEND`) for a
+  file or for text. Files are served to other apps through a `FileProvider` with the single path `quotes_export/` of the
+  app's cache folder (section 4).
 
-Permissions: internet; the foreground service and its "media playback" type (`FOREGROUND_SERVICE`,
-`FOREGROUND_SERVICE_MEDIA_PLAYBACK`); notifications (`POST_NOTIFICATIONS`). The app's only notification is the media
-session card, which Android 13+ shows without the notification permission (the media-session exemption; observed on a phone with the permission denied: the card with working buttons in the
+Permissions: internet; the wake lock (`WAKE_LOCK`); the foreground service and its "media playback" type
+(`FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_MEDIA_PLAYBACK`); notifications (`POST_NOTIFICATIONS`). The app's only
+notification is the media session card, which Android 13+ shows without the notification permission (the media-session exemption; observed on a phone with the permission denied: the card with working buttons in the
 shade, the service in the foreground). Without the declared permission, though, Android shows the app's notifications as "Blocked" and its
 switch in the system settings cannot be turned on. So the permission is declared and asked once, when listening starts
 for the first time (`NotificationPrompt` in `playback`, the request through the `platform` channel
@@ -663,7 +747,7 @@ access to shared storage, contacts or location.
 Unencrypted HTTP is forbidden; the app contacts only `generativelanguage.googleapis.com`.
 
 The statements of this section about Android's behavior and of section 6.6 about the service are from the
-documentation; on a phone they are checked by hand (section 9).
+documentation; on a phone they are checked by hand (section 10).
 
 The minimum Android version is 12 (`minSdk 31`).
 
@@ -674,9 +758,12 @@ A window-size change (split screen) recomputes the layout, the reading place is 
 
 ## 8. Screens and state
 
-- Routes: shelf → reading; over reading: the table of contents, `文A` translation view/narration sheet,
-  spoiler-free "What came before?" recap sheet, text appearance, voice, speed, timer, footnote; quote card builder
-  (`QuoteBuilderScreen`) from custom selection or active player paragraph; settings from the shelf. Transitions are 8.1.
+- Routes: shelf → reading; over reading: the table of contents, the "Reading text" sheet (the translate icon in the
+  header: view, narration source, translating a chapter, translation language), the "What happened so far?" recap
+  sheet (the book icon in the header), text appearance, voice, speed, timer, footnote; the quote studio
+  (`QuoteBuilderScreen`) from the "Quote" button of a selection or from the quote button of the player panel; over the
+  studio, the fragment picker (`QuoteFragmentPickerScreen`); settings from the shelf. The two header buttons exist only
+  when the app has a translation and a recap coordinator. Transitions are 8.1.
 - The screens' state is held by `_ShelfScreenState` and `ReaderScreenState`. `NarrationController` and `Library` live
   for the whole run of the app and are created in `app`.
 - Dependencies are passed into constructors. There is no code generation: reading and writing JSON for a few classes is
@@ -710,20 +797,193 @@ A window-size change (split screen) recomputes the layout, the reading place is 
   same book, narration does not start by itself. A non-empty value in the key field is saved on any departure from the
   field and from the screen ("Done", on-screen and system "Back", loss of focus); an empty field does not touch the key.
 - The player panel is visible only on the reading screen; there is no mini-player on the shelf.
+- **A long press on a block that is read aloud selects a sentence for a quote** (the same selection that offers "Read
+  from here"): the sentence is highlighted with two draggable handles, and the selection can grow to the limit of 1,000
+  characters. In the bilingual view the side that was pressed is selected. The "Quote" button opens the quote studio;
+  so does the quote button of the player panel, with the whole sounding paragraph. The studio pauses listening when it
+  starts a preview (9.6). From the studio the reader returns to the page.
+- **The translation and recap sheets do not stop the sound.** The recap takes its boundary from the sounding place when
+  the screen follows the voice, otherwise from the end of the visible page (9.5).
 - During listening, a tap on the center of the page shows the header and the slider above the player panel; the slider
   turns only the screen (5).
 
-## 9. Verification
+## 9. Translation, recap and quotes
+
+All of it uses the same Gemini key as narration, goes straight from the phone to `generativelanguage.googleapis.com`,
+and sends only the text of the passages involved. The wire shape of the text requests and their price constants are in
+[GEMINI_TTS.md](GEMINI_TTS.md), section "Text requests: translation and recap". Everything here lives in the
+`translation` module unless another is named.
+
+### 9.1 Engine and errors
+
+```
+TranslationEngine.translateWindow(request, {timeout}) → { blocks: id → text, memoryDelta, usage }
+  request: { sourceLang, targetLang, systemInstruction, userPrompt, blocks[{id, text}], model }
+RecapEngine.summarize(request, {timeout}) → { summary, usage }
+  errors: TemporaryTranslationError (408, 429, 5xx, timeout, network) | TranslationError(reason, usage, statusCode)
+  reasons: safety, recitation, invalidKey, paymentRequired, modelNotFound, invalidResponse, invalidRequest,
+           temporaryHttp, timeout, network, validationExhausted, cancelled, other
+```
+
+- One request translates one window (9.2) and returns the blocks with the same numbers, plus the glossary additions
+  (9.3). The reply is JSON by a response schema; a reply cut off at the token limit, or one that does not parse, is
+  `invalidResponse`.
+- A client only marks the error class and keeps the tokens reported with an error; the coordinator retries. The key is
+  scrubbed from every message.
+- The model is the constant `defaultTranslationModel` in `lib/translation/engine.dart`; there is no setting for it. The
+  recap uses the same model and key.
+- The reader sees a typed error as a localized sentence (`translationErrorTextForReason`); for a refusal by the safety
+  or recitation filter the sentence includes the reason that was reported. A failed translation is never shown as a
+  success: the page keeps the original text, and the status pill or the sheet shows the error.
+- `FakeTranslationEngine` and `FakeRecapEngine` give a predictable text with token counts. Tests, the prototype and the
+  fake build (6.2) use them; no test calls Gemini.
+
+### 9.2 Windows and the coordinator
+
+- **A window** is a run of consecutive blocks of one chapter that have text and are read aloud (or are captions of
+  pictures), of 2,500–3,500 characters; a longer block is a window by itself, and a window never crosses a chapter
+  boundary.
+- **A request** carries the window's blocks; read-only context (up to four blocks before the window, about 1,000
+  characters, as their translation when all of them are translated and otherwise as the source; one or two blocks after
+  it, about 300 characters, as the source); the glossary subset of 9.3; and the glossary additions made earlier in the
+  same run. The system instruction names the languages, the book and its first chapter titles and demands blocks with
+  the same ids, one to one.
+- **Markup.** Italic and bold go to the model as `<i>` and `<b>`, a footnote mark as a token `[[N_k]]`; literal `<`,
+  `>`, `&` and `[[` are escaped. The answer is decoded back into the text with spans; a token that is made up or
+  repeated is an error, and a footnote mark the model dropped is put back at the end of the block so that the footnote
+  stays reachable.
+- **`TranslationCoordinator`** has four entries:
+  - `ensureBlockTranslated`: translate the window that holds a block and commit it before returning, then translate
+    the next window in the background (a foreground request yields to a background one on the same lane). The reading
+    screen, narration (6.9) and the quote studio use it, as interactive calls;
+  - `translateChapterAhead`: all the missing windows of a chapter in order, with progress and a pause signal; the
+    "Translate chapter" button and "Download chapter" use it;
+  - `retranslateChapter`: drop the chapter's cache, announce it, translate again;
+  - `translateNote`: one footnote, when its sheet is opened.
+- **One lane per book and language.** Calls are serialized, identical concurrent calls share one future, and nothing
+  starts a second window of the same book and language while one is in flight.
+- **Retries.** A temporary error is retried with a delay of 1, 2, 4, 8, 16, then 30 s. An interactive call gives up with
+  the error after 30 s of active retrying or three failures in a row; a background one after 15 minutes or 30 failures
+  (the limits of "Download chapter", 6.7). One attempt is charged at most 90 s; the remaining budget shortens the next
+  request's timeout. Other errors are not retried.
+- **A window that fails the check** (9.3), or comes back cut off, is requested once more; if it fails again it is split
+  in half and each half is translated the same way, recursively, down to one block. Halves that were committed stay.
+  A single block that still fails is `validationExhausted`.
+- **Cancellation.** Counters per book, per chapter and per prefetch lane are compared at every step; leaving the reading
+  screen, a change of the translation language, a change of the narration source, deleting a book and "Re-translate"
+  bump them. A reply that arrives after that is not committed, but its tokens are still counted (9.7).
+- **`onChapterUpdated`** announces every committed window and every invalidated chapter. The reading screen, the
+  narration controller, "Download chapter", the quote studio and the translation sheet listen to it.
+
+### 9.3 Validation and the glossary
+
+`validateAndDecodeWindow` is a pure function, run on every reply before anything is stored. By form and by character
+counts only; it has no word lists and does not depend on the language.
+
+- **Errors** (the window is not stored): the set of block ids differs from the request; a block that has text came back
+  empty or empty after decoding; a footnote token is wrong (above); a block is longer than the larger of 400 characters
+  and 12 times its source, with a ceiling of 20,000; a read-only context passage of 40 or more characters was copied
+  into the output, unless the same passage occurs in the window's own source or is a known glossary rendering.
+- **Warnings** (the block is stored): a source of 60 characters or more whose length ratio is outside 0.25–3.5; a phrase
+  repeated four times in a row that is not repeated in the source.
+- **The glossary** (`TranslationMemory`) holds names with their renderings, aliases and a gender note; terms with the
+  terms they must be kept apart from; recurring actions and idioms; and one style card (tense, register, tone). Each
+  reply adds to it. It is append-only and the first rendering wins: an entry that exists is not changed. The style card
+  may be refined only while it is empty or in the first blocks of the book. Every entry, alias and note remembers the
+  block where it first appeared (the recap uses it, 9.5). A prompt gets at most 120 entries, chosen by their presence in
+  the chapter's text. "Re-translate" removes the entries first seen inside the chapter's blocks and takes the new ones.
+- The speech text of a translated block (the text that is narrated) is built when the block is stored: footnote marks
+  removed, an address reduced to its host, markdown marks and emoji removed.
+
+### 9.4 Storage and invalidation
+
+- A window is committed as a unit: the chapter's file gets the new blocks, the glossary gets its additions; both are
+  written to temporary files, and the glossary is renamed first, so a chapter on disk always has its glossary. Commits
+  of one book and language are serialized; a commit started before the book was deleted does not write.
+- A stored chapter or footnote is used only if its `parserVersion` and language match. A different model or translator
+  version does not invalidate it: a chapter already translated stays as it is until the reader chooses "Re-translate
+  chapter". When a re-parse of the book (section 4) changes its `parserVersion`, the old translations and recaps stop
+  matching and are made again as needed.
+- A translated block is stored as display text, spans (italic, bold, footnote marks), speech text and the version of the
+  speech cleanup. Footnotes are stored in `notes/<hash>.json` by their id.
+- The in-memory store (`MemoryTranslationStore`, `MemoryRecapStore`) serves the prototype and the tests.
+
+### 9.5 Recap
+
+"What happened so far?" summarizes the book up to the reader's place and nothing after it. The boundary is the sounding
+place when the screen follows the voice, otherwise the end of the visible page.
+
+- Chapters that end at or before the boundary are summarized one by one and stored in `recaps/<lang>.json`, with the
+  chapter range, the `endBlock` and the translation generation of each chapter. A stored summary is used only if it ends
+  at or before the boundary and its chapters were not re-translated since. When more than six chapters have to be
+  summarized, consecutive ones are packed into requests of about 5,000 characters, and only the newest eight requests
+  are made; the sheet then says that the most recent chapters are shown.
+- The part of the current chapter before the boundary is summarized fresh every time and is never stored. A boundary in
+  the middle of a block cuts the original text at a grapheme boundary; in a translated block that is only partly on the
+  screen the block is left out.
+- The text of a request is the translation when the view is not the original and a translation exists, otherwise the
+  original; the summary is written in the translation language. The glossary sent with it, and the list of characters
+  and places in the sheet, are cut to entries, aliases, contrasts and gender notes first seen at or before the boundary,
+  so a name that appears later does not leak.
+- The recap makes at most one request per piece and does not retry by itself; an error shows its sentence and a "Retry"
+  button. Deleting the book cancels it.
+
+### 9.6 Quote cards
+
+The flow is: a selection, the quote studio, the audio of the quote, the export, the share sheet.
+
+1. **Selection** (`reader_screen.dart`, `translation/quotes.dart`). A long press selects the sentence under the finger;
+   the handles move the ends (the word under a drag is snapped by script class); `extractQuoteText` clamps the text to
+   1,000 characters and gives the display text and the speech text of the span. In the translation and bilingual views
+   the span may be in the translation; in the bilingual view the pressed side is selected. The player panel's quote
+   button takes the whole sounding paragraph instead.
+2. **Studio** (`QuoteBuilderScreen`, with `QuoteFragmentPickerScreen` for fine adjustment of the ends). The card has a
+   theme (cover, paper, sepia, dark), an aspect (auto, 9:16, 4:5, 1:1) and a font size that fits automatically and may
+   be set by hand; text that does not fit is flagged. For a quote with a translation the card can show both texts
+   ("Bilingual quote": the original above the translation; `pairBilingualQuote` pairs a selected slice with the sentence
+   or block that matches it on the other side). The audio of the card follows the book's narration source (6.9).
+3. **Audio** (`QuoteAudioResolver`, `playback/file_quote_audio.dart`). The clip's fingerprint is the one of 6.2, from
+   the speech text and the book's voice profile. In order: a ready file in `audio/` with that fingerprint (the quote is
+   exactly a narrated segment; no cost); a clip in `quotes_cache/` (no cost; its time of use is refreshed); otherwise
+   one synthesis request, retried at 1, 2 and 4 s on a temporary error, whose tokens are recorded (9.7); the result is
+   encoded by the same encoder and stored in `quotes_cache/`, where at most 20 clips per book are kept and the least
+   recently used is removed. Requests for one fingerprint share a flight; deleting a book or "Clear narration" discards
+   the writes in flight. The preview button says whether the clip is cached or will be created, and starting a preview
+   pauses listening.
+4. **Export** (`QuoteExporter`, implemented in Kotlin, section 7). "Video MP4": the card rendered by the studio at
+   1080 × 1920, 1088 × 1360 or 1080 × 1080, with the clip and an animated waveform. "Telegram voice": the clip as Ogg
+   Opus. "Image PNG": the card alone, with no audio and no synthesis. "Copy Markdown": a quotation with the author, the
+   book and the chapter (and the second text of a bilingual quote) to the clipboard. A format that needs a translation
+   that is not ready yet is disabled until the translation arrives.
+5. **Share**: the file goes to the Android share sheet through the `FileProvider` (section 4, 7), text to the text
+   share. The card carries a small line with the app's name ("Created with Book AudioReader").
+
+### 9.7 Spend accounting
+
+- Every Gemini call reports its tokens, including tokens named in an error reply and in a reply that arrives after the
+  work was cancelled. Narration and quote clips report audio and input tokens (6.3); translation, footnotes and recap
+  report input, output and cached input tokens through the `onUsage` hook of their coordinators, which `app` connects to
+  `Library.recordUsage`. Counters are kept per month and per model identifier in `usage.json`; a write failure is
+  recorded like any other file failure.
+- `spentByMonth` (`lib/playback/tariffs.dart`) turns the counters of the current and the previous month into dollars:
+  a narration model at its own tariff of that month (6.2), any other model identifier by
+  `TranslationUsage.estimatedDollars`, whose three per-million rates are constants in `lib/translation/engine.dart`.
+  An older record that has audio tokens, no output tokens and an unknown model is priced as the default narration model.
+  Settings shows one amount per month. For narration it is built from the tokens Google reports; for text requests it is
+  an estimate at those fixed rates.
+
+## 10. Verification
 
 | What | By what | Where |
 |---|---|---|
 | parsers: each rule and each of the three kinds of damage is a sample with the exact expected text of blocks, chapters and footnotes; format detection; the linearity of chapters; speech text; splitting into segments and the correspondence list; the fingerprint | unit tests | workstation, CI |
 | the Gemini client: the real class with a dummy key and a fake HTTP on responses recorded in the studio's shape | unit tests | workstation, CI |
+| translation and recap: windows and their context, markup escaping and decoding, the validation rules, including inputs where a rule must stay silent, bisection of a failing window, the retry budget on a fake clock, cancellation and a late reply after it, the glossary (first rendering wins, purge on re-translation), the cache invalidation, the recap's boundary and what cannot leak past it, quote extraction and pairing | unit tests with `FakeTranslationEngine`, `FakeRecapEngine`, the in-memory stores and a fake HTTP | workstation, CI |
 | pagination, including a chapter of hundreds of thousands of characters | tests with a bundled font | workstation, CI |
 | queue, sessions, states: a late response after a pause and a chapter change, two identical paragraphs, an error of the nearest segment with far ones ready, the end of the player list before the end of the book, the readiness rule and parts, the group tail, a consumer of someone else's request, deletion and clearing during a request, a probe and "Download chapter" in the common limit, the timer on a fake clock; "Listen" from pause and "previous/next" without ready audio go through `preparing`/`waiting`, not straight to `playing`; a late result of a request or of a disk write after "Close", deletion and a session change, by a double to which the response is returned after a new command | tests with `FakeTtsEngine` (controllable delays and errors) and a fake player | workstation, CI |
 | storage: a killed adding, an unfinished audio file, simultaneous writes of spending | unit tests | workstation, CI |
 | screens | screenshots against a golden: a screen is approved on a phone, after which its screenshot is recorded as the golden and from then on protects against regressions | workstation, CI |
-| background and waiting with the screen off, a pause with the screen off and "Listen" from the lock screen, the headset, a call during waiting and during sound, "Open with", the codec and the file joins, appending to the player list, a second build on top of the first | a manual check | a phone |
+| background and waiting with the screen off, a pause with the screen off and "Listen" from the lock screen, the headset, a call during waiting and during sound, "Open with", the codec and the file joins, appending to the player list, a second build on top of the first, the quote export (the MP4 and Opus encoders, the share sheet) | a manual check | a phone |
 
 - The tests contain no real network transport: they do not call Gemini.
 - The book samples in `test/fixtures/` are our own small files, one per parsing rule, with a "fires / must stay silent"
@@ -734,7 +994,7 @@ A window-size change (split screen) recomputes the layout, the reading place is 
 - **A local APK for one's own phone is built with one permanent signing key**, kept outside the repository. CI builds
   are signed with the debug key and cannot be installed over an app signed with the permanent key.
 
-## 10. What the architecture deliberately lacks
+## 11. What the architecture deliberately lacks
 
 - A database, a repository layer on top of files, migrations.
 - A state framework, a dependency container, code generation (except gen-l10n for the interface strings, section 8).
@@ -751,7 +1011,7 @@ A window-size change (split screen) recomputes the layout, the reading place is 
 - Background chapter download without the app on the screen (6.7).
 - Analytics, crash reports, network calls other than to Gemini.
 
-## 11. What still awaits measurement
+## 12. What still awaits measurement
 
 Paid measurements are kept small (a few short requests, cents); tests never call Gemini. Latency from a workstation over
 a wired network is measured in [GEMINI_TTS.md](GEMINI_TTS.md); below is the rest.
@@ -759,8 +1019,7 @@ a wired network is measured in [GEMINI_TTS.md](GEMINI_TTS.md); below is the rest
 | What | Where it is checked | What changes on a bad result |
 |---|---|---|
 | latency and synthesis speed on a mobile network | a workstation connected to the internet through the phone's hotspot; paid | `L`, `Lmin`, the reserve target |
-| two simultaneous requests: rate limits | a workstation; paid | the number of simultaneous requests |
-| a very short text in one request | a workstation; paid | the lower bound of the first part's length |
+| where rate limits begin (two and three simultaneous requests gave no 429) | a workstation; paid | the number of simultaneous requests |
 | the codec: quality by ear, size, file joins | phone; a few paid paragraphs | the storage format, a pause between segments |
 | the service with the screen off during waiting and pause | phone, fake synthesis | the correspondence of the media-session states (6.6) |
 | appending to the `just_audio` list before and after it has been played out | phone, fake synthesis | the way the list is replenished |

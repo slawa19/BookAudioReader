@@ -1,8 +1,7 @@
 # Releasing and verifying Book AudioReader
 
 Signed APKs of Book AudioReader are published in [GitHub Releases](https://github.com/slawa19/BookAudioReader/releases).
-That is the only distribution channel (spec
-003, R6). Every APK is built by the repository's own workflow,
+That is the only distribution channel. Every APK is built by the repository's own workflow,
 [`.github/workflows/release.yml`](../.github/workflows/release.yml), from a `vX.Y.Z` tag, and is published with a
 `SHA256SUMS` file, a `NOTICES.txt` file and a build-provenance attestation.
 

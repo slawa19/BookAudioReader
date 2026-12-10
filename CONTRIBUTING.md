@@ -72,8 +72,8 @@ rules below.
   screen code. All five files have the same keys and placeholders (`test/l10n_test.dart` checks this). Plural forms are
   ICU plurals; numbers and money are formatted by locale.
 - **Line endings are LF** (`.gitattributes`, `.editorconfig`). Check with `git diff --check`.
-- **Tests never call Gemini.** Synthesis and translation in tests are fake (`FakeTtsEngine`, `FakeTranslationEngine`).
-  Do not add a test or a script that sends a paid request.
+- **Tests never call Gemini.** Synthesis, translation and recap in tests are fake (`FakeTtsEngine`,
+  `FakeTranslationEngine`, `FakeRecapEngine`). Do not add a test or a script that sends a paid request.
 - **A test waits for an event, not for a number of frames or a pause.** CI is several times slower than a workstation;
   a fixed wait that is green locally turns red there.
 - **A test for a parsing rule shows both sides:** an input where the rule fires and a similar input where it must stay

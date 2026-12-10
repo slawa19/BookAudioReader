@@ -1,9 +1,9 @@
 # Clickable interface prototype
 
-Real Flutter code (`lib/`) on fake data: books, narration, download and the voice probe are fake implementations behind
-the module interfaces of [ARCHITECTURE.md](../ARCHITECTURE.md), section 2. There is no network, no Gemini key, nothing
-is paid for. The prototype screens are the app's screens; the fake classes are replaced by real ones with the same
-contract.
+Real Flutter code (`lib/`) on fake data: books, narration, download, the voice probe, translation, the recap and the
+quote studio's audio and export are fake implementations behind the module interfaces of
+[ARCHITECTURE.md](../ARCHITECTURE.md), section 2. There is no network, no Gemini key, nothing is paid for. The prototype
+screens are the app's screens; the fake classes are replaced by real ones with the same contract.
 
 The look of the interface is set by this prototype: the screens, their states, the palette and the fonts below.
 
@@ -52,7 +52,7 @@ corrupted FB2, a copy-protected EPUB.
 | swipe at more than 45° to the horizontal (predominantly vertical) | page | nothing: the page does not turn, the panels do not appear |
 | tap on the center | page | show the panels; a tap anywhere while the panels are open hides them |
 | tap on a footnote mark (area at least 48 × 48 dp) | page | the footnote as a sheet over the page; takes priority over turning and over the panels, including when the panels are open; of two adjacent marks, the one nearest the finger |
-| long press on a paragraph | page | the paragraph is highlighted, the "Read from here" button is in the visible part of the screen; while it is selected, the page does not move away following the voice; a tap elsewhere, the system "Back" or any page change cancels it |
+| long press on a paragraph | page | the sentence under the finger is highlighted with two draggable handles (up to 1,000 characters); the "Read from here" and "Quote" buttons are in the visible part of the screen; while it is selected, the page does not move away following the voice; a tap elsewhere, the system "Back" or any page change cancels it |
 | system "Back" (including the Android edge gesture) | reading | 1) clears the paragraph selection; 2) closes a sheet, dialog, footnote; 3) panels hidden: shows them (the book is not closed, the sound keeps playing); 4) panels shown: closes the book. The "Back" arrow in the header closes the book at once |
 | slider | bottom panel, player panel | fraction of the book; the header shows the chapter under the finger; on release on another page, the page with that spot and following switched off; touching the thumb without moving changes nothing |
 | dragging the page while the page is being turned automatically after the voice | page | the finger wins: the transition is cancelled, following is switched off, even if the finger returned the page to its place |
@@ -72,7 +72,11 @@ until the end of the chapter); choosing the voice of the book (even before the f
 "Sample" and its error; settings, the model choice, language, the key (entry, "Change", an empty "Done" does not erase
 the key; "Change key" from the error panel); the dialogs for deleting a book, deleting a book's narration and clearing;
 "Download chapter" with an estimate of the remainder, progress, "Stop" and "Download again", the "narrated" readiness by
-voice and model; the download row on the reading screen with "Stop"; "100 %" on a finished book.
+voice and model; the download row on the reading screen with "Stop"; "100 %" on a finished book; the reading text
+sheet with the Original, Translation and Bilingual views, "Translate chapter" and the narration source; the recap
+sheet; selecting a sentence and the quote studio (themes, formats, the fragment picker, the preview of the clip, the
+export formats). The translation, the recap, the clip and the export are fake: a predictable text, no network, nothing
+is shared.
 
 "Narration" is a timer: paragraph duration = characters × 0.069 s ÷ speed ÷ 4. The ×4 acceleration is so that the page
 turning after the voice can be seen within a minute. There is no sound.
@@ -230,8 +234,8 @@ Screenshots are in `docs/prototype/screens/`, 412 × 915 dp (PNG ×2), plus `n32
 goldens of that test: a visual change to a screen shows up as a failing comparison, and an intended change is accepted by
 retaking the screenshots.
 
-`docs/screenshots/` is a separate, smaller set for the public `README.md`: eight screens in the English interface over an
-English book and shelf (public-domain works, `test/fixtures/screenshots_en/`, injected through `DemoContent` in
+`docs/screenshots/` is a separate, smaller set for the public `README.md`: twelve screens in the English interface over
+an English book and shelf (public-domain works, `test/fixtures/screenshots_en/`, injected through `DemoContent` in
 `Prototype.create`), taken by `test/readme_screenshots_test.dart` (`bash scripts/test.sh
 test/readme_screenshots_test.dart --update-goldens`). Unlike the screenshots above, they are only for the README, and
 the prototype's Russian demo shelf is untouched.
@@ -337,7 +341,7 @@ The Ukrainian set `l10n-uk-*` consists of `01-shelf`, `07-reading-panels`, `14-p
   (highlighting by block, the fraction played counted from the offset); in the app this is the start segment of ARCHITECTURE.md, 6.1.
 - `AudioStore` is only size counters and deletion; there are no file operations (`has/file/put`). Only "Download
   chapter" and probes take space; sound "synthesized" during listening takes no space in the prototype.
-- **What needs checking when the fake controller is replaced** (ARCHITECTURE.md, section 9): the fake `resume()` from
+- **What needs checking when the fake controller is replaced** (ARCHITECTURE.md, section 10): the fake `resume()` from
   pause and "back/forward" give `playing` at once: the sound of the "neighboring" segment is always ready; the real one
   must pass through `preparing`/`waiting`. The fake sends no requests and writes nothing to disk: the checks "a late
   result after "Close", deletion and a session change" need a controllable asynchronous double. The real controller
@@ -350,8 +354,8 @@ The Ukrainian set `l10n-uk-*` consists of `01-shelf`, `07-reading-panels`, `14-p
   opens.
 - The "* * *" separator is drawn, but these texts do not contain it (it is in the synthetic book of the pagination
   test).
-- Surrogate pairs, right-to-left writing and combining marks are not tested in the pagination: the demonstration books
-  do not have them.
+- The demonstration books have no surrogate pairs, right-to-left writing or combining marks; paragraph direction and
+  the bilingual layout are covered by the pagination's unit tests, not by the prototype's screens.
 - No rotation: the first version is portrait only (the manifest and `lockPortrait()`); in the browser the orientation
   is not locked, and the phone frame is portrait anyway. Changing the window size keeps the reading place (a test).
 - The edge "Back" gesture, vertical thumb movements, the notch and the "home" gesture zone are checked only on a phone.

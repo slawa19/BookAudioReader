@@ -5,7 +5,8 @@ everything below was verified with paid calls and reconciled with Google's invoi
 request goes out from the phone. What has not yet been measured for the phone is collected in the last section.
 
 Models, rates and shutdown dates change. Check Google's documentation before relying on them: the verification date
-for all numbers here is 2026-11-11.
+for all numbers here is 2026-11-11. The one exception is the section "Text requests: translation and recap": it
+describes what the code sends and assumes, and none of it was reconciled with an invoice.
 
 ## Why Gemini
 
@@ -139,9 +140,48 @@ counters are not added together.
 
 ## Tests and retries
 
-- Tests never call Gemini. In tests and during screen development synthesis is fake (a tone instead of a voice).
+- Tests never call Gemini. In tests and during screen development synthesis is fake (a tone instead of a voice), and
+  so are translation and recap (a predictable text with token counts).
 - Retrying a long paragraph after a transient error pays for the already finished pieces again; this is an accepted
   limitation.
+
+## Text requests: translation and recap
+
+The same key also pays for two text requests: translating a window of a book and summarizing it for the recap
+([ARCHITECTURE.md](ARCHITECTURE.md), section 9, says what they are for and how the answers are checked). They are
+described here because they are Gemini calls with the user's key and money; they are not narration, and nothing below
+was measured: it is read from `lib/translation/gemini_engine.dart` and `lib/translation/recap.dart`.
+
+- **Request.** `POST {base}/v1beta/models/<model>:generateContent`; the key goes only in the `x-goog-api-key` header
+  (the translation client also refuses an empty key or one with a character outside printable ASCII before sending). The
+  body has a `system_instruction`, one user message in `contents`, and a `generationConfig` that asks for JSON
+  (`responseMimeType: application/json`) with a `responseSchema`. The timeout is 60 s; a caller whose retry budget has
+  less time left passes a shorter one.
+  - Translation: the schema is `blocks[{id, text}]` plus `memoryDelta` (`styleCard`, `entities`, `terms`,
+    `actionsIdioms`). The system instruction and the user prompt are built in `lib/translation/windows.dart`.
+  - Recap: temperature 0.2; the schema is `{summary}`.
+- **Model.** One for both: `gemini-3.1-flash-lite-preview`, the constant `defaultTranslationModel` in
+  `lib/translation/engine.dart`. It is not a setting; a model that Google shuts down answers 404.
+- **Response.** The first candidate. A `promptFeedback.blockReason`, or a `finishReason` of `SAFETY`,
+  `PROHIBITED_CONTENT`, `BLOCKLIST` or `SPII`, is a refusal by the safety filter; `RECITATION` is a refusal by the
+  recitation filter; `MAX_TOKENS` means the answer was cut off and is not used. A duplicated block id, or an answer that
+  does not fit the schema, is an invalid response. The recap client checks `SAFETY` and `RECITATION` and an empty
+  summary.
+- **Errors.** As for narration: 408, 429, 5xx, a timeout and a network drop are temporary and are retried by the caller
+  within a budget; 402 is "payment required"; 404 is "model not found"; 401, and a 400 or 403 whose text names an API
+  key, is "invalid key"; any other 4xx is not retried. The recap client maps 401 and 403 to "invalid key" and every
+  other 4xx except 402 to "invalid request". The key is scrubbed from every message. The app shows a localized sentence
+  per reason (and, for a safety or recitation refusal, the reason reported), not Google's body.
+- **Tokens.** `usageMetadata.promptTokenCount`, `candidatesTokenCount` and `cachedContentTokenCount` are read from
+  successful answers and from error answers that carry them, and are added to the month's counters
+  (`usage.json`, [ARCHITECTURE.md](ARCHITECTURE.md), section 9.7).
+- **Price.** There is no measured price for these requests. The spent counter converts the tokens with three constants
+  in `TranslationUsage.estimatedDollars` (`lib/translation/engine.dart`): $0.075 per million input tokens, $0.01875
+  per million cached input tokens and $0.30 per million output tokens, marked in the code as a conservative Flash-Lite
+  estimate. What the settings show for translation and recap is therefore an estimate, not the invoice; the narration
+  part of the same number is computed from the audio tokens Google reports ("Price").
+- **A quote clip** (audio of a selected passage for sharing) is an ordinary narration request with the book's voice
+  profile: the same endpoint, rules and price as above; it is free when the same text was already narrated.
 
 ## Latency and synthesis speed
 
@@ -247,13 +287,14 @@ reading differs when the style is in the text's language, and how insertions sou
 
 What in the app depends on the book's language, not on the voice and not on the interface language: the style text and
 the voice-probe phrase. They are set by a table keyed by the book's language in the code — `lib/tts/book_language.dart`
-(ru, en, pl, de, uk; English for other languages, e.g. `cs`). The style there is gender-neutral: the
+(ru, en, pl, de, uk; English for other languages, e.g. `cs`, and for the translation languages es, fr, it and pt). The
+style there is gender-neutral: the
 earlier "Прочитай как опытная рассказчица…" ("Read like an experienced narrator…", feminine form) agreed only with a
 female voice. The new wordings have not been checked by ear.
 
 ## What has not yet been measured for the phone
 
-Where this is measured — [ARCHITECTURE.md](ARCHITECTURE.md), section 11.
+Where this is measured — [ARCHITECTURE.md](ARCHITECTURE.md), section 12.
 
 1. **The same on a mobile network** — latency and synthesis speed from the phone.
 2. ~~Very short text~~ — measured 2026-11-15, section "Short text and simultaneous requests"; not checked by ear.

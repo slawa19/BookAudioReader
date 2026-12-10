@@ -15,15 +15,20 @@ Android's secure storage.
 
 - **Books:** FB2, FB2.ZIP, EPUB and TXT — with the "+" button, through "Open with" and through "Share". Table of
   contents, footnotes, images, verse.
-- **Reading:** pages, light and dark themes, font size; the position is saved automatically.
+- **Reading:** pages, light, sepia and dark themes, font size; the position is saved automatically.
 - **Narration:** "Listen" from any paragraph, the sounding paragraph is highlighted, the page turns after the voice.
   "Back" and "forward" move by paragraphs; speed, sleep timer, voice choice with a voice probe.
 - **Background:** the sound plays with the screen off; control from the notification, the lock screen and the headset.
 - **Money in view:** what has been narrated is stored on the phone and is not paid for a second time; the spend is
   shown in settings; a chapter can be downloaded in advance, and its price estimate is shown before you press.
-- **Translation, recap and quotes:** a book can be read and narrated in a translation (or side by side with the
-  original); a spoiler-free recap of "what happened so far"; audio quote cards to share. Translation and the recap also
-  use your Gemini key.
+- **Translation:** a book can be translated on demand, window by window, into Russian, English, Polish, German,
+  Ukrainian, Spanish, French, Italian or Portuguese, and read in the original, in the translation or side by side
+  (bilingual); narration is chosen separately, so you can read the original and listen to the translation.
+- **Recap:** "What happened so far?" gives a summary of the chapters up to the place you have reached, with the
+  characters met so far, and nothing about what comes later.
+- **Quote cards:** select a sentence (long press, then drag the handles), pick a card theme and format, and share it as
+  a video with the narrator's voice, a Telegram voice message, an image, or Markdown text.
+- Translation, the recap and a quote's voice clip use your Gemini key as well.
 - **Interface languages:** Russian, English, Polish, German, Ukrainian.
 
 What the app deliberately does not do: sync, cloud, accounts or a server of its own; book catalogs, stores and OPDS;
@@ -102,13 +107,21 @@ in the last row are short texts written for this project, not machine output.
 - Narration is paid: about $0.8 per hour of audio until 2026-12-31 and about $1.6 from 2027-01-01 on the default model
   (3.8 Flash); a book of 500 thousand characters is about $8 and $15 respectively. The calculation and the
   measurements are in [docs/GEMINI_TTS.md](docs/GEMINI_TTS.md), section "Price". Only a small reserve is narrated ahead,
-  not the whole book; the spent counter is computed from the tokens Google actually billed.
+  not the whole book.
+- Translation and the recap are paid by tokens to the same key; their price has not been measured. The voice clip of a
+  quote card is an ordinary narration request, free if that text has already been narrated. Nothing is translated until
+  you switch a book to a translated view, press "Translate chapter", use a quote in a translation or listen to the
+  translation (it is translated just ahead of the voice); the recap is built only when you ask for it.
+- Settings show one amount per month (the current and the previous). Narration is counted from the tokens Google
+  reports; translation and the recap are counted from their tokens at fixed rates built into the app, so for them the
+  number is an estimate (details in the same document, section "Text requests: translation and recap").
 - Only Gemini needs the network: no analytics, no crash reports, no book catalogs. The text of a paragraph sent for
-  narration is the only thing that leaves the phone.
+  narration, translation or the recap is the only thing that leaves the phone.
 
 ## Status
 
-The first release was 0.1.0 (2026-11-17); the signed APKs are on the
+The first release was 0.1.0 (2026-11-17); the version in this repository is 0.2.0, which adds translation, bilingual
+reading, the recap and quote cards. The signed APKs are on the
 [Releases page](https://github.com/slawa19/BookAudioReader/releases), each with a checksum and a build-provenance
 attestation. How to verify one is in [docs/RELEASING.md](docs/RELEASING.md); what changed in each release is in
 [CHANGELOG.md](CHANGELOG.md). Reading, narration, the player and background playback have been used on a real phone;
@@ -148,16 +161,17 @@ Tests never call Gemini: synthesis in them is fake.
 
 ```
 lib/
-  app/        the composition root: connects the modules, the theme
-  screens/    screens and interface strings (ARB, five languages)
-  reader/     laying the text out into pages
-  playback/   the narration controller, the synthesis queue, the player, the sleep timer, "Download chapter"
-  library/    the shelf and file-based storage, settings, spend
-  tts/        the Gemini TTS client, splitting the text into pieces, voices
-  audio/      the audio store and the encoder
-  platform/   channels to Android: files, the AAC encoder, the media session
-  book/       the book model and the FB2 / EPUB / TXT parsers
-android/      the Android shell (Kotlin): file intake, the encoder, the player service
+  app/         the composition root: connects the modules, the theme
+  screens/     screens and interface strings (ARB, five languages)
+  reader/      laying the text out into pages
+  playback/    the narration controller, the synthesis queue, the player, the timer, "Download chapter", quote clips
+  library/     the shelf and file-based storage, settings, spend
+  tts/         the Gemini TTS client, splitting the text into pieces, voices
+  translation/ translation, the recap and quote text: Gemini clients, windows, validation, the glossary, caches
+  audio/       the audio store and the encoder
+  platform/    channels to Android: files, the AAC encoder, the media session, quote export and sharing
+  book/        the book model and the FB2 / EPUB / TXT parsers
+android/      the Android shell (Kotlin): file intake, the encoder, the player service, the MP4 / Opus quote exporter
 test/         tests; the dependency rules between modules are checked by architecture_test.dart
 scripts/      environment setup, tests, build, prototype
 docs/         architecture, Gemini TTS, releasing, the screen prototype, screenshots
@@ -170,8 +184,8 @@ Who may depend on whom and why — [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md),
 | Document | What it is about |
 |---|---|
 | [CONTRIBUTING.md](CONTRIBUTING.md) | setting up, running the tests, building an APK, conventions for a pull request |
-| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | modules, the book model, layout, narration, storage |
-| [docs/GEMINI_TTS.md](docs/GEMINI_TTS.md) | the Gemini TTS request, voices, price, measurements |
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | modules, the book model, layout, narration, storage, translation, recap, quote cards |
+| [docs/GEMINI_TTS.md](docs/GEMINI_TTS.md) | the Gemini TTS request, voices, price, measurements; the translation and recap requests |
 | [docs/RELEASING.md](docs/RELEASING.md) | verifying a signed APK; cutting a release |
 | [docs/prototype/README.md](docs/prototype/README.md) | the clickable screen prototype, palette, fonts, screens |
 | [docs/README.md](docs/README.md) | the index of the documents |

@@ -7,6 +7,48 @@ history.
 
 Nothing yet.
 
+## 0.2.0 — 2026-12-10
+
+The build number is 4.
+
+### Added
+
+- **Translation on demand.** The "Reading text" sheet (the translate icon in the header) switches a book between
+  Original, Translation and Bilingual (the original and the translation paragraph by paragraph). A chapter is translated
+  as you read it, or in full with "Translate chapter" ("Continue" after an interruption, "Re-translate chapter" for a
+  fresh version). Footnotes are translated when you open them. Nine target languages (Russian, English, Polish, German,
+  Ukrainian, Spanish, French, Italian, Portuguese); the "Translation language" setting follows the interface language
+  unless you choose one.
+- **Choosing what is narrated.** The narration audio is chosen separately from the view: you can read the original and
+  listen to the translation, or the other way round. Narration translates just ahead of the voice, and "Download
+  chapter" translates the chapter first.
+- **A recap without spoilers.** "What happened so far?" (the book icon in the header) summarizes the chapters up to the
+  place you have reached, with the characters and terms met so far, and nothing from later in the book. Summaries of
+  finished chapters are kept on the phone.
+- **Audio quote cards.** A long press selects a sentence with handles to extend it (up to 1,000 characters); the quote
+  button of the player panel takes the paragraph being read. The quote studio offers four card themes, three card
+  proportions, a font size, a bilingual quote and a preview with the narrator's voice. A quote is shared as a video
+  (MP4), a Telegram voice message, an image (PNG) or Markdown text. Audio that has already been narrated is reused at no
+  cost; otherwise a short clip is synthesized.
+- Text in right-to-left scripts is laid out in its own direction, also next to left-to-right text in the bilingual view;
+  sentences that end with `。`, `！`, `？` and similar signs without a following space are split correctly for narration.
+
+### Changed
+
+- "Download chapter" no longer retries without end: after about 15 minutes of failed attempts, or 30 failures in a row,
+  it stops and shows the error. The same limits apply to each translation request.
+- The spent counter in settings now includes translation, the recap and quote clips. For translation and the recap it is
+  an estimate from the tokens used.
+- The reading style of the narrator follows the language that is narrated, so a translation is read in the style of its
+  own language.
+- "Clear narration" also removes the stored quote clips; translations and recaps are kept, and are removed together with
+  the book.
+
+### Fixed
+
+- The text of a quote card, its attribution and the watermark, and the book pages use the app's fonts explicitly, so the
+  card looks the same in the exported image as on the screen.
+
 ## 0.1.1 — 2026-11-17
 
 Published in [GitHub Releases](https://github.com/slawa19/BookAudioReader/releases/tag/v0.1.1) as
