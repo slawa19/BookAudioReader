@@ -57,10 +57,11 @@ class BookPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     // The default style is reset: otherwise the text would inherit, for example, the Material theme's letter spacing,
-    // and lines would wrap not where the pagination counted them.
+    // and lines would wrap not where the pagination counted them. The family is set so that any text added to the page
+    // never falls back to the platform font.
     return LayoutBuilder(
       builder: (context, constraints) => DefaultTextStyle(
-        style: const TextStyle(),
+        style: const TextStyle(fontFamily: bookFontFamily),
         child: _stack(constraints.maxWidth),
       ),
     );

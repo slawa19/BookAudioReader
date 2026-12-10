@@ -2,6 +2,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../library/settings.dart';
+import '../screens/common.dart' show uiFontFamily;
 
 /// Palette tokens (see docs/prototype/README.md, "Palette"). The palette and fonts come from the app's original
 /// static mock-up; the components and composition are Material 3.
@@ -145,7 +146,7 @@ ThemeData buildTheme(Palette p) {
     useMaterial3: true,
     colorScheme: scheme,
     brightness: p.brightness,
-    fontFamily: 'Roboto',
+    fontFamily: uiFontFamily,
     // The prototype is viewed in a desktop browser: behavior and density are those of an Android phone.
     platform: TargetPlatform.android,
     visualDensity: VisualDensity.standard,
@@ -218,7 +219,7 @@ ThemeData buildTheme(Palette p) {
     }),
     tooltipTheme: TooltipThemeData(
       decoration: BoxDecoration(color: p.ink, borderRadius: BorderRadius.circular(8)),
-      textStyle: TextStyle(color: p.bg, fontSize: 13, fontFamily: 'Roboto'),
+      textStyle: TextStyle(color: p.bg, fontSize: 13, fontFamily: uiFontFamily),
     ),
   );
 }

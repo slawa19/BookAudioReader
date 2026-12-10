@@ -136,4 +136,22 @@ void main() {
     expect(engine.calls.last.request.text, isNot(contains('driest thing')));
     await shot(tester, '11-recap');
   });
+
+  testWidgets('12 audio quote', (tester) async {
+    final p = await pumpEnglish(tester);
+    await openAlice(tester, p, at: const ReadingPosition(0, 0));
+    final st = reader(tester);
+    final book = currentBook(tester);
+    final f = st.layout.pages[st.page].fragments.firstWhere((f) => book.blocks[f.block].kind == BlockKind.paragraph);
+    // The first line of the first paragraph on the page.
+    await tester.longPressAt(
+      Offset(st.pagePadding.left + 90, st.pagePadding.top + f.top + st.pageStyle.lineHeight / 2),
+    );
+    await settle(tester);
+    await tester.tap(find.byKey(const Key('audio-quote-btn')));
+    await settle(tester);
+    expect(find.byKey(const Key('quote-watermark')), findsOneWidget);
+    expect(find.byKey(const Key('quote-open-share')), findsOneWidget);
+    await shot(tester, '12-quote');
+  });
 }

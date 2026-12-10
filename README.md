@@ -83,7 +83,10 @@ licenses or "About" screen; iOS and tablet layouts.
       <img src="docs/screenshots/11-recap.png" width="190" alt="A spoiler-free recap of the chapters read so far, with the characters met"><br>
       <sub>Recap</sub>
     </td>
-    <td></td>
+    <td align="center" valign="top" width="25%">
+      <img src="docs/screenshots/12-quote.png" width="190" alt="The quote studio: a shareable card with a quote from the book, its author and title"><br>
+      <sub>Audio quote</sub>
+    </td>
   </tr>
 </table>
 

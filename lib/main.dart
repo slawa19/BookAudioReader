@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'app/app.dart';
 import 'app/native_application.dart';
 import 'app/prototype/device_frame.dart';
+import 'screens/common.dart' show uiFontFamily;
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -27,6 +28,7 @@ Future<void> main() async {
       // A storage error stays visible even without ready settings and shelf.
       runApp(
         MaterialApp(
+          theme: ThemeData(fontFamily: uiFontFamily),
           home: Scaffold(
             body: SafeArea(
               child: SingleChildScrollView(padding: const EdgeInsets.all(24), child: Text(error.toString())),

@@ -245,6 +245,42 @@ void main() {
     expect(find.byKey(const ValueKey('rule-3-0')), findsNothing);
   });
 
+  testWidgets('the page resets the inherited text style but keeps the book font family', (tester) async {
+    final style = styleFor(2, 1);
+    final col = column(const Size(412, 915));
+    final layout = await paginate(tester: tester, book: kapitanskaya, style: style, column: col, imageSizes: imageSizes);
+    late DefaultTextStyle ambient;
+    await tester.pumpWidget(MaterialApp(
+      theme: buildTheme(lightPalette),
+      home: Material(
+        child: Align(
+          alignment: Alignment.topLeft,
+          child: SizedBox.fromSize(
+            size: col,
+            child: Builder(builder: (context) {
+              ambient = DefaultTextStyle.of(context);
+              return BookPage(
+                book: kapitanskaya,
+                page: layout.pages[1],
+                style: style,
+                colors: colors,
+                imageFor: (_) => const AssetImage('assets/demo/images/steppe.png'),
+              );
+            }),
+          ),
+        ),
+      ),
+    ));
+    // Without the reset the page would inherit the theme's spacing: the ambient style carries it.
+    expect(ambient.style.letterSpacing, isNotNull);
+    final pageStyle = tester
+        .widget<DefaultTextStyle>(find.descendant(of: find.byType(BookPage), matching: find.byType(DefaultTextStyle)).first)
+        .style;
+    expect(pageStyle.fontFamily, bookFontFamily);
+    expect(pageStyle.letterSpacing, isNull);
+    expect(pageStyle.height, isNull);
+  });
+
   testWidgets('the height check is sensitive: the same page at a different width gives different heights',
       (tester) async {
     final style = styleFor(2, 1);

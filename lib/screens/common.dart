@@ -22,6 +22,9 @@ extension L10nContext on BuildContext {
 const billingUrl = 'https://aistudio.google.com/billing';
 const keyUrl = 'https://aistudio.google.com/apikey';
 
+/// The interface font, bundled in pubspec.yaml.
+const uiFontFamily = 'Roboto';
+
 /// Book titles use the book typeface (NOTES.md).
 TextStyle bookTitleStyle(BuildContext context, double size, {FontWeight weight = FontWeight.w700}) => TextStyle(
       fontFamily: bookFontFamily,
@@ -269,7 +272,7 @@ class ButtonPair extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scaler = MediaQuery.textScalerOf(context);
-    final style = Theme.of(context).textTheme.labelLarge ?? const TextStyle(fontSize: 14);
+    final style = Theme.of(context).textTheme.labelLarge ?? const TextStyle(fontSize: 14, fontFamily: uiFontFamily);
     return LayoutBuilder(builder: (context, c) {
       var need = 0.0;
       for (final l in labels) {

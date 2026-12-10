@@ -9,6 +9,8 @@ import 'package:audiobook_reader/library/library.dart';
 import 'package:audiobook_reader/library/settings.dart';
 import 'package:audiobook_reader/playback/file_quote_audio.dart';
 import 'package:audiobook_reader/playback/quote_audio.dart';
+import 'package:audiobook_reader/reader/page_style.dart' show bookFontFamily;
+import 'package:audiobook_reader/screens/common.dart' show uiFontFamily;
 import 'package:audiobook_reader/screens/l10n/app_localizations.dart';
 import 'package:audiobook_reader/screens/quote_builder_screen.dart';
 import 'package:audiobook_reader/screens/services.dart';
@@ -19,6 +21,7 @@ import 'package:audiobook_reader/translation/store.dart';
 import 'package:audiobook_reader/tts/fake_engine.dart';
 import 'package:audiobook_reader/tts/fingerprint.dart';
 import 'package:audiobook_reader/tts/voices.dart';
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -580,6 +583,83 @@ void main() {
       await settle(tester);
       expect(tester.widget<FilledButton>(find.byKey(const Key('quote-share-confirm'))).onPressed, isNotNull);
       expect(tester.takeException(), isNull);
+    });
+  });
+
+  group('Quote card typography', () {
+    testWidgets('every text of the exported card uses the interface font; the body keeps the book font and no inherited spacing', (tester) async {
+      final p = await pumpPrototype(tester, size: phone412, textScale: 1.0, locale: 'en');
+      final longText = '${'A long memorable clause ' * 35}ending here.'.substring(0, 820);
+      final book = Book(
+        id: 'kapitanskaya',
+        title: 'Very Long Novel Title',
+        author: 'Some Author',
+        language: 'en',
+        chapters: const [Chapter(title: 'Ch 1', level: 1, firstBlock: 0, blockCount: 1)],
+        blocks: [Block(index: 0, kind: BlockKind.paragraph, text: longText)],
+        notes: const {},
+      );
+      p.services.library.setBookViewMode(book.id, ViewMode.original);
+      p.services.library.setBookNarrationSource(book.id, NarrationSource.original);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          locale: const Locale('en'),
+          home: QuoteBuilderScreen(
+            services: p.services,
+            book: book,
+            initialSpan: QuoteSpan(startBlock: 0, startOffset: 0, endBlock: 0, endOffset: longText.length),
+          ),
+        ),
+      );
+      await settle(tester);
+
+      // The square card overflows with this text, so the overflow badge is shown as well.
+      await tester.tap(find.byKey(const Key('quote-open-style')));
+      await tester.pump(const Duration(milliseconds: 400));
+      await settle(tester);
+      await tester.tap(find.byKey(const Key('quote-aspect-1x1')));
+      await settle(tester);
+      await tester.tapAt(const Offset(200, 80));
+      await tester.pump(const Duration(milliseconds: 400));
+      await settle(tester);
+      expect(find.byKey(const Key('quote-overflow-fix')), findsOneWidget);
+
+      final card = find.byWidgetPredicate((w) => w.runtimeType.toString() == '_QuoteCardPreview');
+      expect(card, findsOneWidget);
+      RenderParagraph paragraph(Finder text) => tester.renderObject<RenderParagraph>(
+            find.descendant(of: card, matching: find.descendant(of: text, matching: find.byType(RichText))).first,
+          );
+      final attribution = paragraph(find.text('Some Author · Very Long Novel Title'));
+      final watermark = paragraph(find.byKey(const Key('quote-watermark')));
+      final badge = paragraph(find.textContaining(' clipped'));
+      final body = paragraph(find.text(longText));
+
+      for (final entry in {'attribution': attribution, 'watermark': watermark, 'overflow badge': badge}.entries) {
+        expect(entry.value.text.style?.fontFamily, uiFontFamily, reason: entry.key);
+      }
+      expect(body.text.style?.fontFamily, bookFontFamily);
+      // The card resets the inherited Material text style: the body gets no letter spacing from the theme.
+      expect(body.text.style?.letterSpacing, isNull);
+      expect(tester.takeException(), isNull);
+    });
+
+    test('the interface font draws real glyphs where the missing family falls back to the test font', () {
+      double width(String? family) {
+        final tp = TextPainter(
+          text: TextSpan(text: 'iiii · iiii', style: TextStyle(fontFamily: family, fontSize: 12)),
+          textDirection: TextDirection.ltr,
+        )..layout();
+        final w = tp.width;
+        tp.dispose();
+        return w;
+      }
+
+      final fallback = width(null);
+      expect(fallback, closeTo('iiii · iiii'.length * 12, 0.5), reason: 'no family means the Ahem test font');
+      expect(width(uiFontFamily), lessThan(fallback * 0.6));
     });
   });
 }

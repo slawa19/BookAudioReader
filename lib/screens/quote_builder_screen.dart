@@ -1600,8 +1600,11 @@ class _QuoteCardPreview extends StatelessWidget {
 
     return MediaQuery(
       data: MediaQuery.of(context).copyWith(textScaler: TextScaler.noScaling),
+      // The style is reset so that Material's letter spacing and line height stay out of the card: the body is
+      // measured separately with TextPainter. The family is still set because the card is exported as an image and
+      // must not depend on the device's default font.
       child: DefaultTextStyle(
-        style: const TextStyle(),
+        style: const TextStyle(fontFamily: uiFontFamily),
         child: ClipRRect(
           borderRadius: BorderRadius.circular(18),
           child: Stack(

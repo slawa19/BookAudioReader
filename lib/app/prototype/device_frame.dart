@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../library/settings.dart';
+import '../../screens/common.dart' show uiFontFamily;
 
 /// Prototype only, in the browser: the app inside a phone frame of a given size in dp, with a switcher for
 /// sizes and font scale. A browser window of any width does not stretch the phone screen.
@@ -43,7 +44,7 @@ class _DeviceFrameState extends State<DeviceFrame> {
       title: 'Book AudioReader — prototype',
       theme: ThemeData(
         useMaterial3: true,
-        fontFamily: 'Roboto',
+        fontFamily: uiFontFamily,
         colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFFA8431F), brightness: Brightness.dark),
       ),
       home: Builder(builder: (context) {

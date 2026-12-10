@@ -36,7 +36,7 @@ class PhoneChrome extends StatelessWidget {
                     Text('12:30',
                         textScaler: TextScaler.noScaling,
                         style: TextStyle(
-                          fontFamily: 'Roboto',
+                          fontFamily: uiFontFamily,
                           fontSize: 14,
                           fontWeight: FontWeight.w500,
                           color: ink,

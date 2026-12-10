@@ -4,6 +4,7 @@ import 'dart:ui' as ui;
 import 'package:material_ui/material_ui.dart';
 
 import '../library/library.dart';
+import '../reader/page_style.dart' show bookFontFamily;
 import 'theme.dart';
 
 /// The same colors, first letter and typeface as BookCover on the shelf.
@@ -21,7 +22,7 @@ Future<Uri> notificationArtwork(Directory root, ShelfEntry entry, Palette palett
     text: TextSpan(
       text: entry.title.characters.firstOrNull?.toUpperCase() ?? '',
       style: TextStyle(
-        fontFamily: 'Merriweather',
+        fontFamily: bookFontFamily,
         fontSize: 320 * 0.42,
         fontWeight: FontWeight.w700,
         color: scheme.onSurfaceVariant,
