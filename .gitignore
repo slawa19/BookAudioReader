@@ -37,5 +37,5 @@ test/local_books/
 
 # local-only working notes (never published)
 internal/
-AGENTS.md
-CLAUDE.md
+/AGENTS.local.md
+/CLAUDE.local.md

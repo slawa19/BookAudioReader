@@ -3,6 +3,43 @@
 Thank you for looking at Book AudioReader. This page covers how to set up the project, run the checks and what a pull
 request is expected to follow. How the code is organized is in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
+## Change workflow
+
+Use a branch and a pull request for every change. A maintainer checks the evidence before merging.
+Keep a pull request focused on one outcome. No direct changes to `main`.
+
+**Minor correction.** All three must stay the same: behavior, meaning and obligations. The full diff must
+make that obvious. A prose typo, a spelling correction in a comment or fixing a broken link to the same resource qualifies.
+State why in the PR, do a focused check (read the rendered text or open the link), run the normal CI and
+obtain PR review. No separate specification or external review cycle is needed for this path.
+
+**Substantive change.** Use this path if unsure. Even a one-line price, permission, claim, license, dependency,
+test assertion, build option or code fix belongs here. New store graphics and screenshots also take this path.
+Check their dimensions, format, claims against the actual build and the store preview.
+Do not split a change into trivial patches to avoid review.
+
+1. **Specify one outcome.** Outside contributors can use a short public issue as the proposal. Ask a maintainer
+   to arrange independent review. No paid account is required. Describe the observed problem, expected result, boundaries, checks and exclusions.
+   Use a short proposal per independent change. Link related work. Fixes to the same requirement stay together.
+2. **Review before implementation.** Have an independent external reviewer assess feasibility, missing decisions
+   and acceptance tests. Resolve material findings and re-review substantive revisions before starting work.
+3. **Implement and accept.** Make the smallest change that meets the requirements. Reproduce bugs and add a
+   regression test. Run the checks below and compare the actual result with each criterion. Record failures,
+   skipped checks and any device evidence. A required check that cannot run is still open.
+4. **Review after acceptance.** A fresh independent reviewer checks the affected modules in full, relevant
+   callers and tests against the agreed behavior. For design or documentation, review the actual output in context.
+   Verify each finding on the candidate. Combine duplicates. Fix confirmed defects that affect the requirements,
+   safety, cost, privacy or release. Explain rejections. Leave speculative cases and cosmetic preferences out.
+5. **Verify the final revision.** After fixes, rerun acceptance and obtain a fresh external review of the corrected
+   result. Repeat while material issues remain. Update the current documentation. Report the reviewed revision,
+   checks, decisions, remaining risks and CI status. Merge only after required reviews and checks pass.
+
+Use a reviewer independent of the author, such as a maintainer who did not implement the change or an approved
+external review service.
+Self-review is useful but cannot substitute for independent review. If external review is unavailable, keep the
+change pending. Use only authorized channels and sanitized material. Never upload credentials, real books,
+private plans or customer data to a public issue or an unapproved reviewer.
+
 ## Setup
 
 The scripts in `scripts/` are the way to run everything; they work on Linux x86_64 (this is what CI uses) and in WSL.
@@ -96,7 +133,8 @@ rules below.
 
 ## Before sending a pull request
 
-1. `bash scripts/test.sh` is green after your last edit.
+1. For code and build changes run `bash scripts/test.sh` after your last edit. For documentation or artwork
+   check the relevant links, formatting, examples and rendered output. CI must pass for every PR.
 2. `git status --porcelain` lists only files you mean to change (CI works on a clean checkout, so an untracked file
    that a test needs makes the local run prove nothing).
 3. `git diff --check` is clean.
