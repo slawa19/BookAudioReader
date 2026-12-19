@@ -12,11 +12,14 @@ require_flutter
 cd "${PROJECT_ROOT}"
 
 # --enforce-lockfile: the resolved versions must match pubspec.lock exactly, so a build never picks up newer packages.
+lock_hash="$(sha256sum pubspec.lock)"
 "${FLUTTER_BIN}" pub get --offline --enforce-lockfile >/dev/null 2>&1 \
   || "${FLUTTER_BIN}" pub get --enforce-lockfile >/dev/null
+sha256sum --check --quiet <<< "$lock_hash"
 
 echo "== flutter analyze"
-"${FLUTTER_BIN}" analyze --fatal-infos --fatal-warnings
+"${FLUTTER_BIN}" analyze --no-pub --fatal-infos --fatal-warnings
 
 echo "== flutter test $*"
-"${FLUTTER_BIN}" test --reporter compact "$@"
+"${FLUTTER_BIN}" test --no-pub --reporter compact "$@"
+sha256sum --check --quiet <<< "$lock_hash"

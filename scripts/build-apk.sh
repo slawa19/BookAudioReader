@@ -52,10 +52,12 @@ fi
 require_flutter
 require_android
 # --enforce-lockfile: the resolved versions must match pubspec.lock exactly, so a build never picks up newer packages.
+lock_hash="$(sha256sum pubspec.lock)"
 "${FLUTTER_BIN}" pub get --offline --enforce-lockfile >/dev/null 2>&1 \
   || "${FLUTTER_BIN}" pub get --enforce-lockfile >/dev/null
+sha256sum --check --quiet <<< "$lock_hash"
 # One parameter selects both the Dart flag and the applicationId/name in Gradle.
-"${FLUTTER_BIN}" build apk "--${mode}" "--dart-define=FAKE_TTS=${fake}"
+"${FLUTTER_BIN}" build apk --no-pub "--${mode}" "--dart-define=FAKE_TTS=${fake}"
 apk="${PROJECT_ROOT}/build/app/outputs/flutter-apk/app-${mode}.apk"
 variant=real
 if [[ "${fake}" == true ]]; then
@@ -66,3 +68,4 @@ variant_apk="${PROJECT_ROOT}/build/app/outputs/flutter-apk/app-${variant}-${mode
 cp "${apk}" "${variant_apk}"
 apk="${variant_apk}"
 echo "APK: ${apk}"
+sha256sum --check --quiet <<< "$lock_hash"

@@ -13,7 +13,49 @@ import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
 import java.io.IOException
+import java.io.InputStream
 import java.util.concurrent.Executors
+
+internal const val MAX_IMPORT_BYTES = 256L * 1024L * 1024L
+
+internal class FileTooLargeException(val fileName: String?, message: String = "File exceeds 256 MiB limit") :
+    IOException(message)
+
+internal fun copyBounded(
+    source: InputStream,
+    target: File,
+    maxBytes: Long = MAX_IMPORT_BYTES,
+    fileName: String? = null
+): Long {
+    try {
+        val buffer = ByteArray(64 * 1024)
+        var total = 0L
+        target.outputStream().use { output ->
+            while (true) {
+                val remaining = maxBytes - total
+                // Read at most one byte beyond the limit, even from a provider with no known length.
+                val request = if (remaining >= buffer.size) buffer.size else remaining.toInt() + 1
+                val read = source.read(buffer, 0, request)
+                if (read < 0) break
+                if (read > remaining) throw FileTooLargeException(fileName)
+                output.write(buffer, 0, read)
+                total += read
+            }
+        }
+        return total
+    } catch (error: Throwable) {
+        runCatching { target.delete() }
+        throw error
+    }
+}
+
+private fun reportCopyError(error: Throwable, report: (String, String?, Any?) -> Unit) {
+    if (error is FileTooLargeException) {
+        report("file_too_large", error.message, error.fileName)
+    } else {
+        report("copy_failed", error.message, null)
+    }
+}
 
 /** Channels and copying of incoming files. The queue and channel replies — only on the UI thread. */
 class IncomingFilesChannel(private val context: Context, messenger: BinaryMessenger) {
@@ -91,7 +133,7 @@ class IncomingFilesChannel(private val context: Context, messenger: BinaryMessen
             picker = null
             copied.fold(
                 onSuccess = { result.success(it) },
-                onFailure = { result.error("copy_failed", it.message, null) }
+                onFailure = { reportCopyError(it, result::error) }
             )
         }
     }
@@ -139,10 +181,11 @@ class IncomingFilesChannel(private val context: Context, messenger: BinaryMessen
         val target = File.createTempFile("book-", ".tmp", directory)
         try {
             val input = resolver.openInputStream(uri) ?: throw IOException("Could not open the file")
-            input.use { source -> target.outputStream().use { source.copyTo(it) } }
+            input.use { copyBounded(it, target, MAX_IMPORT_BYTES, name) }
             return mapOf("path" to target.absolutePath, "name" to name)
-        } catch (error: Exception) {
-            target.delete()
+        } catch (error: Throwable) {
+            // Opening or closing the provider stream may also fail.
+            runCatching { target.delete() }
             throw error
         }
     }
@@ -166,7 +209,7 @@ class IncomingFilesChannel(private val context: Context, messenger: BinaryMessen
         } else {
             copied.fold(
                 onSuccess = { listener.success(it) },
-                onFailure = { listener.error("copy_failed", it.message, null) }
+                onFailure = { reportCopyError(it, listener::error) }
             )
         }
     }

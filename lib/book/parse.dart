@@ -1,5 +1,6 @@
 // The single parsing entry point. A pure synchronous function, including for Isolate.run.
 import 'dart:convert';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
@@ -10,6 +11,9 @@ import 'model.dart';
 import 'xml.dart';
 
 const currentParserVersion = 3;
+const maxZipEntries = 2048;
+const maxZipEntryBytes = 64 * 1024 * 1024;
+const maxZipTotalBytes = 256 * 1024 * 1024;
 
 enum SourceFormat {
   fb2('fb2'),
@@ -58,10 +62,100 @@ bool _zip(List<int> b) =>
     ((b[2] == 3 && b[3] == 4) ||
         (b[2] == 5 && b[3] == 6) ||
         (b[2] == 7 && b[3] == 8));
-Map<String, Uint8List> _unzip(List<int> b) => {
-  for (final f in ZipDecoder().decodeBytes(b, verify: true))
-    if (f.isFile) f.name: f.content,
-};
+
+class _BoundedOutputStream extends OutputMemoryStream {
+  _BoundedOutputStream(this.maxBytes) : super(size: min(maxBytes, 4096));
+
+  final int maxBytes;
+
+  void _checkLimit(int additional) {
+    if (additional > maxBytes - length) {
+      throw const BookParseException(ParseFailure.unsupported, 'ZIP archive exceeds size limit');
+    }
+  }
+
+  @override
+  void reserve(int total) {
+    _checkLimit(total - length);
+    super.reserve(total);
+  }
+
+  @override
+  void writeByte(int value) {
+    _checkLimit(1);
+    super.writeByte(value);
+  }
+
+  @override
+  void writeBytes(List<int> bytes, {int? length}) {
+    _checkLimit(length ?? bytes.length);
+    super.writeBytes(bytes, length: length);
+  }
+
+  @override
+  void writeRange(Uint8List bytes, int start, int end) {
+    _checkLimit(end - start);
+    super.writeRange(bytes, start, end);
+  }
+
+  @override
+  void writeStream(InputStream stream) {
+    _checkLimit(stream.length);
+    super.writeStream(stream);
+  }
+
+  @override
+  void writeBackReference(int distance, int count) {
+    _checkLimit(count);
+    super.writeBackReference(distance, count);
+  }
+}
+
+Map<String, Uint8List> _unzip(List<int> b) {
+  final input = InputMemoryStream(b is Uint8List ? b : Uint8List.fromList(b));
+  final directory = ZipDirectory();
+  final files = <String, Uint8List>{};
+  var entryCount = 0;
+  var totalBytes = 0;
+  for (final header in directory.headers(input, verify: true)) {
+    if (++entryCount > maxZipEntries) {
+      throw const BookParseException(ParseFailure.unsupported, 'Too many ZIP entries (limit: $maxZipEntries)');
+    }
+    if (header.compressedSize < 0 || header.uncompressedSize < 0) {
+      throw const FormatException('Invalid ZIP entry size');
+    }
+    if (header.filename.endsWith('/') || header.filename.endsWith('\\')) continue;
+    if (header.uncompressedSize > maxZipEntryBytes) {
+      throw const BookParseException(ParseFailure.unsupported, 'ZIP entry exceeds $maxZipEntryBytes bytes');
+    }
+    if (totalBytes + header.uncompressedSize > maxZipTotalBytes) {
+      throw const BookParseException(ParseFailure.unsupported, 'ZIP archive exceeds $maxZipTotalBytes bytes');
+    }
+
+    final zipFile = header.file;
+    if (zipFile == null) throw const FormatException('Missing ZIP entry payload');
+    if (zipFile.uncompressedSize < 0) throw const FormatException('Invalid ZIP entry size');
+    // A data descriptor can supply a size missing from the central directory.
+    final entryLimit = min(maxZipEntryBytes, maxZipTotalBytes - totalBytes);
+    final output = _BoundedOutputStream(entryLimit);
+    zipFile
+      ..verify = true
+      ..throwOnError = true;
+    try {
+      zipFile.decompress(output);
+    } on ArchiveLimitException {
+      // The decoder also caps output at the declared size. An earlier mismatch is corruption.
+      if (zipFile.uncompressedSize < entryLimit) rethrow;
+      throw const BookParseException(ParseFailure.unsupported, 'ZIP archive exceeds size limit');
+    }
+    final bytes = output.getBytes();
+    totalBytes += bytes.length;
+    files[header.filename] = bytes;
+  }
+  if (directory.filePosition < 0) throw const FormatException('Invalid ZIP archive');
+  return files;
+}
+
 SourceFormat _archiveFormat(Map<String, Uint8List> files) {
   if (utf8.decode(files['mimetype'] ?? [], allowMalformed: true).trim() ==
       'application/epub+zip') {

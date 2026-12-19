@@ -477,6 +477,7 @@ void main() {
         expect(h.engine.calls.every((c) => !c.released), isTrue);
         await h.release(0);
         await h.release(1);
+        await h.queue.drain();
         expect(h.audioTokens, 40);
         expect(h.audio.totalBytes, 0);
         expect(h.audio.has(firstKey, bookId: h.book.id), isFalse);

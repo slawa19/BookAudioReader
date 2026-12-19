@@ -27,10 +27,17 @@ jobs:
         run: bash scripts/setup-wsl.sh
       - name: Analyzer and tests
         run: bash scripts/test.sh
+      - name: Test the release guard
+        run: bash scripts/check-release-guard.sh --self-test
       - name: Test the APK scanner
         run: bash scripts/verify-foss-apk.sh --self-test
       - name: APK with debug signing
         run: bash scripts/build-apk.sh --debug
+      # Flutter installs the Gradle wrapper during the first Android build.
+      - name: Test Android imports
+        run: |
+          source scripts/env.sh
+          cd android && ./gradlew :app:testDebugUnitTest
       - name: Verify the debug APK
         run: bash scripts/verify-foss-apk.sh build/app/outputs/flutter-apk/app-real-debug.apk
       # Sequentially: the second variant reuses the Gradle dependencies already built.

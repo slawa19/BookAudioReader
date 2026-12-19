@@ -8,6 +8,7 @@ import 'package:audiobook_reader/library/library.dart';
 import 'package:audiobook_reader/reader/book_page.dart';
 import 'package:audiobook_reader/screens/common.dart';
 import 'package:audiobook_reader/screens/reader_screen.dart';
+import 'package:flutter/services.dart' show PlatformException;
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support/app_harness.dart';
@@ -75,6 +76,31 @@ void main() {
     expect(h.app.library.addJobs, isEmpty);
     expect(find.byType(ReaderScreen), findsNothing);
   });
+
+  for (final picker in [true, false]) {
+    testWidgets('oversized file from ${picker ? 'picker' : 'incoming stream'} keeps its name', (tester) async {
+      final h = AppHarness(tester);
+      await h.start();
+      final error = PlatformException(
+        code: 'file_too_large',
+        message: 'File exceeds 256 MiB limit',
+        details: 'huge.epub',
+      );
+      if (picker) {
+        h.files.pickError = error;
+        await h.pick(null);
+      } else {
+        h.files.events.addError(error);
+      }
+      await h.until(() => h.app.library.addJobs.isNotEmpty);
+      await tester.pumpAndSettle();
+      final job = h.app.library.addJobs.single;
+      expect(job.fileName, 'huge.epub');
+      expect(job.failure, AddFailure.unsupported);
+      expect(job.technical, error.message);
+      expect(find.text('Этот формат не поддерживается'), findsOneWidget);
+    });
+  }
 
   final failures = [
     (AddFailure.unsupported, () => utf8.encode('%PDF-1.7'), 'Этот формат не поддерживается'),

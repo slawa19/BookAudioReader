@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/services.dart' show PlatformException;
 import 'package:material_ui/material_ui.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:audio_service/audio_service.dart';
@@ -10,6 +11,7 @@ import 'package:http/http.dart' as http;
 import '../audio/audio_encoder.dart';
 import '../audio/file_audio_store.dart';
 import '../book/model.dart';
+import '../book/parse.dart';
 import '../library/file_library.dart';
 import '../library/incoming_files.dart';
 import '../library/library.dart';
@@ -450,7 +452,15 @@ class NativeApplication extends AppAssembly {
   void _failure(Object error, [String? name]) {
     _opening++;
     final context = _navigator?.currentContext;
-    library.recordFileFailure(name ?? (context == null ? '' : context.l10n.addBook), error);
+    final fallbackName = context == null ? '' : context.l10n.addBook;
+    if (error is PlatformException && error.code == 'file_too_large') {
+      final details = error.details;
+      final fileName = name ?? (details is String && details.isNotEmpty ? details : null);
+      final mapped = BookParseException(ParseFailure.unsupported, error.message ?? 'File exceeds 256 MiB limit');
+      library.recordFileFailure(fileName ?? fallbackName, mapped);
+    } else {
+      library.recordFileFailure(name ?? fallbackName, error);
+    }
     // A failure is visible on the shelf even if the file arrived on top of an open book.
     unawaited(_returnToShelf());
   }

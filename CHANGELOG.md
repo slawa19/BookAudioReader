@@ -5,9 +5,20 @@ history.
 
 ## Unreleased
 
+## 0.2.1 — 2026-12-19
+
+The target for GitHub Releases is `v0.2.1`, with `BookAudioReader-0.2.1.apk` as build number 5.
+
+### Changed
+
+- External imports stop at 256 MiB. EPUB and zipped FB2 files can contain up to 2,048 entries, with up to
+  64 MiB per file and 256 MiB in total after extraction.
+- Dry runs use disposable signing keys. The release workflow checks the version, signing certificate and APK manifest.
+
 ### Fixed
 
 - Dragging the end of a quote to a period now includes it without selecting the next word, even at a line break.
+- CI checks that the dependency lockfile stays unchanged and waits for pending audio work before checking usage.
 
 ## 0.2.0 — 2026-12-10
 

@@ -158,141 +158,102 @@ are exactly those in `pubspec.lock`, and the Gradle distribution is checked agai
 
 ### What the workflow does
 
-On a push of a tag `v*.*.*` (or a manual run), `release.yml`:
+A push of a `v*.*.*` tag or a manual dispatch starts [the release workflow](../.github/workflows/release.yml).
+The read-only `prepare` job runs [the release guard](../scripts/check-release-guard.sh) with full history, tags and
+`origin/main`. It reads the version name and positive build number from `pubspec.yaml`.
 
-1. checks that the tag without `v` equals the version name in `pubspec.yaml` (the part before `+`), and, for a
-   release (not a dry run), that the tagged commit is on `main` (an ancestor of `origin/main`); both checks run before
-   any secret is read;
-2. frees disk space on the runner, installs the pinned toolchain with `scripts/setup-wsl.sh`;
-3. runs `scripts/test.sh` (analyzer and tests) — a release is never cut from a red tree; no signing secrets exist in
-   the environment of this step;
-4. restores the keystore from `ANDROID_KEYSTORE_BASE64` into `$RUNNER_TEMP` (never into the workspace), builds the
-   release APK with `scripts/build-apk.sh`, and deletes the keystore in an `if: always()` step;
-5. verifies the APK with `apksigner verify --print-certs` and fails if the certificate SHA-256 is not the one in the
-   repository variable `SIGNING_CERT_SHA256`;
-6. names the file `BookAudioReader-<version>.apk`, extracts `NOTICES.txt` from it (it fails if the result is empty
-   or does not name the app) and writes `SHA256SUMS` for both files;
-7. attests the APK with `actions/attest-build-provenance`;
-8. creates the GitHub Release for the tag with the three files attached (the APK, `NOTICES.txt`, `SHA256SUMS`) and
-   generated notes.
+For publication, the guard requires a `vX.Y.Z` tag matching the version name, a commit reachable from `origin/main`,
+and no existing GitHub Release for the tag. The Android `versionCode` must exceed the build number at **every other**
+`vX.Y.Z` tag, including unpublished ones. If the release lookup fails unexpectedly, the workflow stops.
 
-Third-party actions are pinned by full commit SHA (version in a trailing comment). To update one, look up the new
-commit (`gh api repos/<owner>/<action>/git/ref/tags/<tag>`; if the object type is `tag`, resolve it once more to the
-commit) and change the SHA and the comment together, in `release.yml` and `ci.yml`.
+Only the `release` job enters the protected `release` GitHub Environment. After owner approval it repeats the guard
+and checks the required `SIGNING_CERT_SHA256` variable against the pinned fingerprint in
+[Signing certificate](#verify). The separate `dry-run` job has read-only permissions and uses a disposable key.
+
+Both jobs install the pinned toolchain, run the analyzer and tests, then build a release-mode APK. Each keystore
+lives in `$RUNNER_TEMP` and is deleted even if the build fails. The workflow checks the single signer, scans the
+APK for forbidden SDKs and permissions, and checks its package, version, manifest flags, FileProvider and exported
+components. It extracts `NOTICES.txt` from the APK and writes `SHA256SUMS` for both files.
+
+Only the publishing job attests the APK and creates a GitHub Release with the three assets and generated notes.
+Actions are pinned by full commit SHA. Update the SHA and version comment together in both workflows.
 
 ### One-time setup
 
-Four secrets and one variable in the repository settings. None of the commands below puts a value on the command line
-or into the shell history. Run them in the repository folder (or add `--repo slawa19/BookAudioReader`).
+1. Protect tags matching `v*.*.*` with a tag ruleset. Restrict creation to the repository owner and protect tags
+   against updates and deletion. The owner creates and pushes tags only on reviewed commits on `main`.
+2. Create the `release` GitHub Environment. Under deployment branches and tags select only the **tag** pattern
+   `v*.*.*`, with no branch rules. Require the repository owner as deployment reviewer. Only the owner approves
+   deployments, including runs triggered by the owner's own tag pushes. Allow that approval in the environment rules.
+3. Store the four signing secrets **only** in the `release` environment. Remove any repository or organization copies
+   available to the workflow. From the repository directory on Linux or WSL, pipe the permanent keystore directly
+   to the environment and enter the remaining values at the hidden prompts.
 
-1. The keystore, as base64 **without line wraps** (the file holds the key; do not leave it in the repository folder
-   and delete it afterwards). In WSL or Linux:
-
-   ```
-   base64 -w0 /path/to/audiobook-reader.jks > /tmp/keystore.b64
-   gh secret set ANDROID_KEYSTORE_BASE64 < /tmp/keystore.b64
-   shred -u /tmp/keystore.b64
-   ```
-
-   In PowerShell (the same file without line wraps; `-NoNewline` matters):
-
-   ```
-   [Convert]::ToBase64String([IO.File]::ReadAllBytes("C:\path\to\audiobook-reader.jks")) | Set-Content -NoNewline "$env:TEMP\keystore.b64"
-   Get-Content -Raw "$env:TEMP\keystore.b64" | gh secret set ANDROID_KEYSTORE_BASE64
-   Remove-Item "$env:TEMP\keystore.b64"
+   ```sh
+   base64 -w0 /path/to/audiobook-reader.jks | gh secret set ANDROID_KEYSTORE_BASE64 --env release
+   gh secret set ANDROID_KEYSTORE_PASSWORD --env release
+   gh secret set ANDROID_KEY_ALIAS --env release
+   gh secret set ANDROID_KEY_PASSWORD --env release
+   gh secret list --env release
    ```
 
-2. The passwords and the alias: run each command without a value and paste the value at the hidden prompt (the same
-   values as in `.env`):
+   In PowerShell, use this first command for the keystore and the same three prompts for the other values.
 
-   ```
-   gh secret set ANDROID_KEYSTORE_PASSWORD
-   gh secret set ANDROID_KEY_ALIAS
-   gh secret set ANDROID_KEY_PASSWORD
+   ```powershell
+   [Convert]::ToBase64String([IO.File]::ReadAllBytes("C:\path\to\audiobook-reader.jks")) |
+     gh secret set ANDROID_KEYSTORE_BASE64 --env release
    ```
 
-3. The expected signing certificate fingerprint, a repository **variable** (it is public by design). Get it from the
-   keystore (`keytool -list -v -keystore <file> -alias <alias>` prints `SHA256: AA:BB:...`) or from an APK already
-   signed with the key (`apksigner verify --print-certs`). Colons and case do not matter to the workflow:
+4. Set the required public repository variable `SIGNING_CERT_SHA256` to the permanent certificate digest. Verify it
+   using `keytool -list -v -keystore <file> -alias <alias>` and the [published fingerprint](#verify). The guard
+   normalizes case, colons, spaces and line endings before comparing all 64 hexadecimal characters.
 
+   ```sh
+   gh variable set SIGNING_CERT_SHA256 --body "708d7a231f8ba86815ab3c2057526f0df31f8448860d0deff23ec200300bf563"
+   gh variable list
    ```
-   gh variable set SIGNING_CERT_SHA256 --body "<64 hexadecimal characters>"
-   ```
 
-   Put the same value, lowercase and without colons, into the `<SIGNING_CERT_SHA256>` line of this document.
-
-4. Check: `gh secret list` shows the four secrets, `gh variable list` shows `SIGNING_CERT_SHA256`.
-
-The keystore is the permanent key. Its loss or a password loss means that every user has to uninstall the app (losing
-books and positions) to install a build signed with a new key. Keep a backup outside GitHub; GitHub Secrets cannot be
-read back.
-
-Secrets are repository-wide: anyone with write access can push a tag and run the workflow with them. A release is
-refused unless the tagged commit is on `main`, but a dry run on any branch also builds with the signing key, so the
-scripts of that branch run with the key. Keep the list of collaborators short.
-
-Artifact attestations work only in public repositories (or on GitHub Enterprise). In a private repository the
-attestation step fails and no release is created; the dry run works at any time. The repository is public, and the
-first release, v0.1.0, was cut on 2026-11-17 and verified from the published files with the commands in
-[For users](#for-users): the checksum, `gh attestation verify` and `apksigner verify --print-certs`. The guard "the
-tagged commit is on `main`" has so far run only on its passing side; its rejecting side has not been exercised on
-GitHub.
+Keep a secure backup of the permanent keystore and passwords outside GitHub. Losing them prevents signing updates
+that install over existing copies of the app.
 
 ### Cut a release
 
-1. Bump `version:` in `pubspec.yaml`. The part before `+` is the version name and must equal the tag; the number after
-   `+` is the Android build number and must be higher than in the previous release (Android itself refuses only a
-   lower one, but an equal number would leave two different builds with the same number).
-2. Update `CHANGELOG.md`.
-3. Commit, merge to `main`, and make sure CI on `main` is green (`gh run list`).
-4. Tag a commit of `main` (the workflow refuses a tagged commit that is not on `main`) and push the tag:
+1. Update `version: X.Y.Z+N` in `pubspec.yaml` and the changelog. Choose a build number `N` above every earlier
+   version tag. Complete review, merge to `main` and wait for CI on the reviewed commit to pass.
+2. Run a dry run and inspect the results. The owner then creates and pushes the matching protected tag on that
+   commit. For example, for version `0.2.1+5` the owner would run the following from the reviewed checkout.
 
-   ```
-   git tag v0.1.0
-   git push origin v0.1.0
+   ```sh
+   git tag v0.2.1
+   git push origin v0.2.1
    ```
 
-5. Watch the run: `gh run watch` (or the Actions tab). It does the same work as a CI run (toolchain install,
-   analyzer, tests, build), so expect a similar time.
-6. On success, open the release page, check that it has the APK, `NOTICES.txt` and
-   `SHA256SUMS`, and run the verification from [For users](#for-users) on the downloaded file once.
+3. In Actions, confirm the tag, commit and `prepare` result. The owner approves the `release` deployment and
+   monitors the run. A manual dispatch with `dry_run=false` requires the same tag and approval.
+4. Check the release page for the APK, `NOTICES.txt` and `SHA256SUMS`. Download the files and follow
+   [the verification steps](#verify), including the provenance and signer checks.
 
 ### Dry run
 
-Actions → Release → Run workflow, keep `dry_run` ticked (or
-`gh workflow run release.yml -f dry_run=true --ref <branch>`).
-The workflow runs everything up to and including the signature check and uploads the APK, `NOTICES.txt` and `SHA256SUMS` as a
-workflow artifact (kept 7 days). It creates no release and no attestation, and it does not require the tag to exist or the
-commit to be on `main`; if the chosen ref is a tag, the tag-versus-`pubspec.yaml` check still applies. Use it after any change to `release.yml`, the
-build scripts or the secrets, and before any release.
+Choose Actions → Release → Run workflow with `dry_run` selected, or run
+`gh workflow run release.yml -f dry_run=true --ref <branch>`. Any branch can run this check without a tag or
+a commit on `main`. It has no access to the `release` environment or signing secrets.
 
-Running the workflow manually with `dry_run` off works only on a tag ref (`--ref v0.1.0`); it does the same as the tag
-push.
+The job creates a disposable one-day keystore and verifies that the APK signer differs from both the permanent pin
+and any configured signing fingerprint. It uploads the APK, notices and checksums as a workflow artifact for seven
+days. It creates no release or attestation. The artifact cannot update an installation signed with the permanent key.
 
 ### If the run fails after the tag was pushed
 
-First read the failed step.
+Check the failed step and whether GitHub already has a release for the tag before retrying.
 
-- **Nothing was published** (a failure before "Create the GitHub Release", which is the usual case, including a failed
-  attestation): no release exists. For a transient failure (network, runner), use "Re-run failed jobs" on the run; it
-  builds the same tagged commit. If the fix needs a code or workflow change, move the tag to the fixed commit, since
-  nothing public points to it yet:
-
-  ```
-  git push origin :refs/tags/v0.1.0
-  git tag -f v0.1.0 <fixed-commit-on-main>
-  git push origin v0.1.0
-  ```
-
-- **"The tagged commit ... is not on main"**: the tag points to a commit of another branch. Merge the work into
-  `main` and move the tag to a commit of `main` in the same way.
-- **A wrong tag or version** ("The tag ... does not match the version name"): fix `pubspec.yaml` or the tag in the same
-  way.
-- **"A release for the tag already exists"**: a release was already created. If it is correct, nothing to do. If it
-  must be replaced, delete it (`gh release delete v0.1.0 --cleanup-tag`), then follow the previous item.
-- **The release was published but is wrong** (bad APK, wrong notes): once anyone may have downloaded it, do not reuse
-  the tag. Delete the release (`gh release delete v0.1.0 --cleanup-tag`), fix the problem, and publish under a new
-  version with a higher build number, and say so in `CHANGELOG.md`.
-- **The signature check failed**: the key in `ANDROID_KEYSTORE_BASE64` or the variable `SIGNING_CERT_SHA256` is wrong.
-  Do not edit the check; fix the secret or the variable, and re-run. An APK signed with a different key must never be
-  published: it would not install over the previous releases.
+- **Unpublished, transient failure.** Re-run the failed jobs on the same tag and commit after resolving the
+  problem. The guard excludes the current tag when comparing build numbers.
+- **Unpublished, code or tag error.** Leave the protected tag in place. Correct the problem through review on
+  `main`, advance the patch version and build number, and have the owner tag the corrected commit. This also covers
+  a mismatched version or a commit outside `main`.
+- **Signing failure.** Check the environment credentials and public variable against the permanent certificate.
+  Keep the pin and signature checks intact. Retry an unpublished tag only after correcting the configuration.
+- **Already published.** If the release is correct, no further action is needed. For a flawed release, keep the
+  existing tag, document the correction in `CHANGELOG.md` and publish a new patch version with a strictly higher
+  `versionCode`. Never replace the published APK or reuse its tag.

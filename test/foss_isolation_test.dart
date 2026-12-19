@@ -8,6 +8,9 @@ const _packages =
     r'(?:firebase|cloud_firestore|purchases_flutter|purchases_ui_flutter|in_app_purchase|google_sign_in)(?:_\w+)*';
 final _forbidden = RegExp(
   '\\b($_packages'
+  r'|com\.google\.android\.gms:play-services-(?:ads|analytics|measurement)(?:-[\w-]+)?'
+  r'|com\.google\.android\.play:integrity|com\.revenuecat\.purchases:purchases(?:-[\w-]+)?'
+  r'|com\.google\.firebase:[\w-]+'
   r'|com\.google\.firebase|com\.revenuecat|com\.android\.billingclient'
   r'|com\.google\.android\.play\.core\.integrity|com\.google\.gms\.google-services'
   r'|com\.android\.vending\.BILLING|AD_ID|ACCESS_ADSERVICES_\w+'
@@ -106,6 +109,18 @@ void main() {
     }
 
     expect(scanFixture({}), isEmpty);
+
+    for (final coordinate in [
+      'com.google.android.gms:play-services-ads:23.0.0',
+      'com.google.android.gms:play-services-analytics-impl:18.0.0',
+      'com.google.android.gms:play-services-measurement-api:22.0.0',
+      'com.google.android.play:integrity:1.4.0',
+      'com.revenuecat.purchases:purchases:8.0.0',
+      'com.google.firebase:firebase-core:21.1.1',
+    ]) {
+      final token = coordinate.substring(0, coordinate.lastIndexOf(':'));
+      expect(scanFixture({_gradle: 'implementation("$coordinate")'}), ['$_gradle: $token']);
+    }
 
     for (final (path, content, token) in [
       ('pubspec.yaml', 'dependencies:\n  firebase_core: any', 'firebase_core'),

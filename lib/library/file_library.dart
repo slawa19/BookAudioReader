@@ -253,8 +253,8 @@ class FileLibrary extends Library {
       AddJob(
         fileName: fileName,
         status: AddJobStatus.failed,
-        failure: AddFailure.unreadable,
-        technical: error.toString(),
+        failure: error is BookParseException ? AddFailure.values.byName(error.reason.name) : AddFailure.unreadable,
+        technical: error is BookParseException ? error.technical : error.toString(),
       ),
     );
     notifyListeners();
