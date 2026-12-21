@@ -474,7 +474,7 @@ class _NoteSheetBodyState extends State<_NoteSheetBody> {
   }
 }
 
-/// Global target translation language picker (Spec 004 FR-5, Spec 006 D7): shared by Settings and in-place `文A` sheet.
+/// Settings and the reading mode sheet share the target language picker.
 Future<String?> showTranslationLanguageSheet(
   BuildContext context, {
   required String? current,
@@ -511,7 +511,7 @@ Future<String?> showTranslationLanguageSheet(
 
 enum _ChapterReadiness { loading, untranslated, partial, complete }
 
-/// Reading & Translation sheet ("文A", Spec 004 FR-5, Spec 006 R17): single-row mode switch,
+/// Reading mode sheet with a single-row mode switch,
 /// decoupled narration source, contextual chapter actions, and in-place global target language picker.
 Future<void> showTranslationSheet(
   BuildContext context, {
@@ -721,6 +721,13 @@ class _TranslationSheetBodyState extends State<_TranslationSheetBody> {
     unawaited(_inspectReadiness(_activeTargetLang()));
   }
 
+  Widget _retranslateButton(AppLocalizations l10n, bool disabled) => TextButton(
+        key: const Key('retranslate-chapter'),
+        style: TextButton.styleFrom(minimumSize: const Size(0, 48)),
+        onPressed: disabled ? null : () => _runChapterAction(retranslate: true),
+        child: Text(l10n.retranslateChapter, textAlign: TextAlign.center),
+      );
+
   Widget _actionControls(AppLocalizations l10n) {
     final disabled = _running || widget.translator == null;
     if (_readiness == _ChapterReadiness.loading) {
@@ -731,11 +738,7 @@ class _TranslationSheetBodyState extends State<_TranslationSheetBody> {
       );
     }
     if (_readiness == _ChapterReadiness.complete) {
-      return OutlinedButton(
-        key: const Key('retranslate-chapter'),
-        onPressed: disabled ? null : () => _runChapterAction(retranslate: true),
-        child: Text(l10n.retranslateChapter, textAlign: TextAlign.center),
-      );
+      return _retranslateButton(l10n, disabled);
     }
     if (_readiness == _ChapterReadiness.partial || _error != null) {
       final primaryLabel = _readiness == _ChapterReadiness.partial
@@ -748,11 +751,7 @@ class _TranslationSheetBodyState extends State<_TranslationSheetBody> {
           onPressed: disabled ? null : () => _runChapterAction(retranslate: false),
           child: Text(primaryLabel, textAlign: TextAlign.center),
         ),
-        second: OutlinedButton(
-          key: const Key('retranslate-chapter'),
-          onPressed: disabled ? null : () => _runChapterAction(retranslate: true),
-          child: Text(l10n.retranslateChapter, textAlign: TextAlign.center),
-        ),
+        second: _retranslateButton(l10n, disabled),
       );
     }
     return FilledButton.tonal(
@@ -776,97 +775,106 @@ class _TranslationSheetBodyState extends State<_TranslationSheetBody> {
         final errorText = _error == null ? null : translationErrorText(l10n, _error!);
         return Padding(
           key: const Key('translation-sheet'),
-          padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
+          padding: const EdgeInsets.only(bottom: 24),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               sheetTitle(context, l10n.readingMode),
-              const SizedBox(height: 8),
-              SegmentedButton<ViewMode>(
-                key: const Key('view-mode-segmented'),
-                showSelectedIcon: false,
-                style: SegmentedButton.styleFrom(
-                  padding: const EdgeInsets.symmetric(horizontal: 6),
-                  visualDensity: VisualDensity.standard,
-                ),
-                segments: [
-                  for (final entry in [
-                    (ViewMode.original, l10n.viewOriginal, 'view-mode-original'),
-                    (ViewMode.translation, l10n.viewTranslation, 'view-mode-translation'),
-                    (ViewMode.bilingual, l10n.viewBilingual, 'view-mode-bilingual'),
-                  ])
-                    ButtonSegment<ViewMode>(
-                      value: entry.$1,
-                      label: FittedBox(
-                        key: Key(entry.$3),
-                        fit: BoxFit.scaleDown,
-                        child: Text(entry.$2, maxLines: 1, softWrap: false),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 20),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    const SizedBox(height: 8),
+                    SegmentedButton<ViewMode>(
+                      key: const Key('view-mode-segmented'),
+                      showSelectedIcon: false,
+                      style: SegmentedButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(horizontal: 6),
+                        visualDensity: VisualDensity.standard,
+                      ),
+                      segments: [
+                        for (final entry in [
+                          (ViewMode.original, l10n.viewOriginal, 'view-mode-original'),
+                          (ViewMode.translation, l10n.viewTranslation, 'view-mode-translation'),
+                          (ViewMode.bilingual, l10n.viewBilingual, 'view-mode-bilingual'),
+                        ])
+                          ButtonSegment<ViewMode>(
+                            value: entry.$1,
+                            label: FittedBox(
+                              key: Key(entry.$3),
+                              fit: BoxFit.scaleDown,
+                              child: Text(entry.$2, maxLines: 1, softWrap: false),
+                            ),
+                          ),
+                      ],
+                      selected: {mode},
+                      onSelectionChanged: (sel) {
+                        final next = sel.first;
+                        if (next == mode) return;
+                        widget.library.setBookViewMode(widget.book.id, next);
+                        widget.onNarrationSourceChanged();
+                      },
+                    ),
+                    const SizedBox(height: 16),
+                    Text(l10n.narrationSource, style: theme.textTheme.titleSmall?.copyWith(color: scheme.onSurfaceVariant)),
+                    const SizedBox(height: 8),
+                    ButtonPair(
+                      labels: [l10n.viewOriginal, l10n.viewTranslation],
+                      first: _Choice(
+                        key: const Key('narration-source-original'),
+                        label: l10n.viewOriginal,
+                        selected: source == NarrationSource.original,
+                        onTap: () {
+                          if (source == NarrationSource.original) return;
+                          widget.library.setBookNarrationSource(widget.book.id, NarrationSource.original);
+                          widget.onNarrationSourceChanged();
+                        },
+                      ),
+                      second: _Choice(
+                        key: const Key('narration-source-translation'),
+                        label: l10n.viewTranslation,
+                        selected: source == NarrationSource.translation,
+                        onTap: () {
+                          if (source == NarrationSource.translation) return;
+                          widget.library.setBookNarrationSource(widget.book.id, NarrationSource.translation);
+                          widget.onNarrationSourceChanged();
+                        },
                       ),
                     ),
-                ],
-                selected: {mode},
-                onSelectionChanged: (sel) {
-                  final next = sel.first;
-                  if (next == mode) return;
-                  widget.library.setBookViewMode(widget.book.id, next);
-                  widget.onNarrationSourceChanged();
-                },
-              ),
-              const SizedBox(height: 16),
-              Text(l10n.narrationSource, style: theme.textTheme.titleSmall?.copyWith(color: scheme.onSurfaceVariant)),
-              const SizedBox(height: 8),
-              ButtonPair(
-                labels: [l10n.viewTranslation, l10n.viewOriginal],
-                first: _Choice(
-                  key: const Key('narration-source-translation'),
-                  label: l10n.viewTranslation,
-                  selected: source == NarrationSource.translation,
-                  onTap: () {
-                    if (source == NarrationSource.translation) return;
-                    widget.library.setBookNarrationSource(widget.book.id, NarrationSource.translation);
-                    widget.onNarrationSourceChanged();
-                  },
+                    const SizedBox(height: 16),
+                    if (_running) ...[
+                      LinearProgressIndicator(value: _total > 0 ? (_done / _total).clamp(0.0, 1.0) : null),
+                      const SizedBox(height: 6),
+                      Text(l10n.translatingProgress, style: theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant)),
+                      const SizedBox(height: 8),
+                    ],
+                    if (errorText != null) ...[
+                      Text(
+                        errorText,
+                        key: const Key('translation-sheet-error'),
+                        style: theme.textTheme.bodySmall?.copyWith(color: scheme.error),
+                      ),
+                      const SizedBox(height: 8),
+                    ],
+                    _actionControls(l10n),
+                    const SizedBox(height: 12),
+                    ListTile(
+                      key: const Key('translation-target-language'),
+                      contentPadding: EdgeInsets.zero,
+                      leading: const Icon(Icons.g_translate_rounded),
+                      title: Text(l10n.translationSettingsHint(langLabel)),
+                      subtitle: Text(
+                        l10n.translationLanguageGlobalHint,
+                        style: theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
+                      ),
+                      trailing: Text(l10n.change, style: theme.textTheme.labelLarge?.copyWith(color: scheme.primary)),
+                      onTap: _pickLanguage,
+                    ),
+                  ],
                 ),
-                second: _Choice(
-                  key: const Key('narration-source-original'),
-                  label: l10n.viewOriginal,
-                  selected: source == NarrationSource.original,
-                  onTap: () {
-                    if (source == NarrationSource.original) return;
-                    widget.library.setBookNarrationSource(widget.book.id, NarrationSource.original);
-                    widget.onNarrationSourceChanged();
-                  },
-                ),
-              ),
-              const SizedBox(height: 16),
-              if (_running) ...[
-                LinearProgressIndicator(value: _total > 0 ? (_done / _total).clamp(0.0, 1.0) : null),
-                const SizedBox(height: 6),
-                Text(l10n.translatingProgress, style: theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant)),
-                const SizedBox(height: 8),
-              ],
-              if (errorText != null) ...[
-                Text(
-                  errorText,
-                  key: const Key('translation-sheet-error'),
-                  style: theme.textTheme.bodySmall?.copyWith(color: scheme.error),
-                ),
-                const SizedBox(height: 8),
-              ],
-              _actionControls(l10n),
-              const SizedBox(height: 12),
-              ListTile(
-                key: const Key('translation-target-language'),
-                contentPadding: EdgeInsets.zero,
-                leading: const Icon(Icons.g_translate_rounded),
-                title: Text(l10n.translationSettingsHint(langLabel)),
-                subtitle: Text(
-                  l10n.translationLanguageGlobalHint,
-                  style: theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
-                ),
-                trailing: Text(l10n.change, style: theme.textTheme.labelLarge?.copyWith(color: scheme.primary)),
-                onTap: _pickLanguage,
               ),
             ],
           ),
@@ -876,7 +884,7 @@ class _TranslationSheetBodyState extends State<_TranslationSheetBody> {
   }
 }
 
-/// Spoiler-free AI Recap modal sheet ("What happened so far?", Spec 004 FR-6, Spec 006 R19).
+/// Recap covers the story up to the current reading position.
 Future<void> showRecapSheet(
   BuildContext context, {
   required Book book,
@@ -994,82 +1002,88 @@ class _RecapSheetBodyState extends State<_RecapSheetBody> {
     final errorText = _error == null ? null : translationErrorText(l10n, _error!);
     return Padding(
       key: const Key('recap-sheet'),
-      padding: const EdgeInsets.fromLTRB(24, 0, 24, 28),
+      padding: const EdgeInsets.only(bottom: 28),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           sheetTitle(context, l10n.recapTitle),
-          const SizedBox(height: 8),
-          if (_loading) ...[
-            LinearProgressIndicator(value: _total > 0 ? (_done / _total).clamp(0.0, 1.0) : null),
-            const SizedBox(height: 10),
-            Text(
-              _total > 0 ? l10n.recapProgress(_done, _total) : l10n.recapLoading,
-              style: theme.textTheme.bodyMedium?.copyWith(color: scheme.onSurfaceVariant),
-            ),
-          ] else if (errorText != null) ...[
-            Text(errorText, style: theme.textTheme.bodyMedium?.copyWith(color: scheme.error)),
-            const SizedBox(height: 12),
-            FilledButton.tonalIcon(
-              key: const Key('recap-retry-btn'),
-              onPressed: _load,
-              icon: const Icon(Icons.refresh_rounded),
-              label: Text(l10n.recapRetry),
-            ),
-          ] else if (_result == null || _result!.isEmpty) ...[
-            Text(l10n.recapEmpty, style: theme.textTheme.bodyMedium?.copyWith(color: scheme.onSurfaceVariant)),
-          ] else ...[
-            if (_result!.truncatedOldChapters) ...[
-              Row(
-                key: const Key('recap-truncated-notice'),
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Icon(Icons.info_outline_rounded, size: 18, color: scheme.onSurfaceVariant),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      l10n.recapTruncatedNotice,
-                      style: theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
-                    ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const SizedBox(height: 8),
+                if (_loading) ...[
+                  LinearProgressIndicator(value: _total > 0 ? (_done / _total).clamp(0.0, 1.0) : null),
+                  const SizedBox(height: 10),
+                  Text(
+                    _total > 0 ? l10n.recapProgress(_done, _total) : l10n.recapLoading,
+                    style: theme.textTheme.bodyMedium?.copyWith(color: scheme.onSurfaceVariant),
                   ),
-                ],
-              ),
-              const SizedBox(height: 12),
-            ],
-            if (_result!.knownCharacters.isNotEmpty) ...[
-              Text(l10n.recapCharacters, style: theme.textTheme.titleSmall?.copyWith(color: scheme.primary)),
-              const SizedBox(height: 8),
-              Wrap(
-                key: const Key('recap-characters'),
-                spacing: 6,
-                runSpacing: 6,
-                children: [
-                  for (final e in _result!.knownCharacters)
-                    Chip(
-                      label: Text(e.target.isNotEmpty ? e.target : e.source),
-                      visualDensity: VisualDensity.compact,
+                ] else if (errorText != null) ...[
+                  Text(errorText, style: theme.textTheme.bodyMedium?.copyWith(color: scheme.error)),
+                  const SizedBox(height: 12),
+                  FilledButton.tonalIcon(
+                    key: const Key('recap-retry-btn'),
+                    onPressed: _load,
+                    icon: const Icon(Icons.refresh_rounded),
+                    label: Text(l10n.recapRetry),
+                  ),
+                ] else if (_result == null || _result!.isEmpty) ...[
+                  Text(l10n.recapEmpty, style: theme.textTheme.bodyMedium?.copyWith(color: scheme.onSurfaceVariant)),
+                ] else ...[
+                  if (_result!.truncatedOldChapters) ...[
+                    Row(
+                      key: const Key('recap-truncated-notice'),
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Icon(Icons.info_outline_rounded, size: 18, color: scheme.onSurfaceVariant),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            l10n.recapTruncatedNotice,
+                            style: theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
+                          ),
+                        ),
+                      ],
                     ),
+                    const SizedBox(height: 12),
+                  ],
+                  if (_result!.knownCharacters.isNotEmpty) ...[
+                    Text(l10n.recapCharacters, style: theme.textTheme.titleSmall?.copyWith(color: scheme.primary)),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      key: const Key('recap-characters'),
+                      spacing: 16,
+                      runSpacing: 6,
+                      children: [
+                        for (final e in _result!.knownCharacters)
+                          Text(e.target.isNotEmpty ? e.target : e.source, style: theme.textTheme.bodyMedium),
+                      ],
+                    ),
+                    const SizedBox(height: 16),
+                  ],
+                  for (final sec in _result!.sections) ...[
+                    Text(
+                      sec.isLivePrefix
+                          ? l10n.recapLiveChapter
+                          : (sec.title.isEmpty ? '${sec.chapterIndex + 1}' : sec.title),
+                      style: theme.textTheme.titleSmall?.copyWith(color: scheme.onSurface),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      sec.summary,
+                      textDirection: flutterTextDirection(detectTextDirection(sec.summary)),
+                      style: theme.textTheme.bodyMedium?.copyWith(color: scheme.onSurfaceVariant),
+                    ),
+                    const SizedBox(height: 12),
+                  ],
                 ],
-              ),
-              const SizedBox(height: 16),
-            ],
-            for (final sec in _result!.sections) ...[
-              Text(
-                sec.isLivePrefix
-                    ? l10n.recapLiveChapter
-                    : (sec.title.isEmpty ? '${sec.chapterIndex + 1}' : sec.title),
-                style: theme.textTheme.titleSmall?.copyWith(color: scheme.onSurface),
-              ),
-              const SizedBox(height: 4),
-              Text(
-                sec.summary,
-                textDirection: flutterTextDirection(detectTextDirection(sec.summary)),
-                style: theme.textTheme.bodyMedium?.copyWith(color: scheme.onSurfaceVariant),
-              ),
-              const SizedBox(height: 12),
-            ],
-          ],
+              ],
+            ),
+          ),
         ],
       ),
     );

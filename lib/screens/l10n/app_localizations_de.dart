@@ -240,6 +240,17 @@ class AppLocalizationsDe extends AppLocalizations {
   String get changeKey => 'Schlüssel ändern';
 
   @override
+  String get deleteKeyTitle => 'Gemini-Schlüssel löschen?';
+
+  @override
+  String get deleteKeyBody =>
+      'Der gespeicherte Schlüssel wird von diesem Telefon entfernt.';
+
+  @override
+  String get deleteKeyFailed =>
+      'Der Schlüssel konnte nicht aus dem sicheren Speicher gelöscht werden. Versuche es erneut.';
+
+  @override
   String get errorOtherTitle => 'Google hat die Vertonung abgelehnt';
 
   @override
@@ -330,6 +341,9 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get downloadingWhileOpen => 'Läuft, solange die App geöffnet ist.';
+
+  @override
+  String get downloadSavedNote => 'Fertige Teile werden gespeichert';
 
   @override
   String get stopDownload => 'Anhalten';
@@ -476,6 +490,10 @@ class AppLocalizationsDe extends AppLocalizations {
   @override
   String get storageNote =>
       'Vertonter Ton wird nicht zweimal bezahlt. Nach dem Leeren muss er neu vertont und bezahlt werden.';
+
+  @override
+  String get storageSingleBookHint =>
+      'Die Vertonung eines einzelnen Buches lässt sich durch langes Drücken im Regal löschen.';
 
   @override
   String get clearTitle => 'Vertonung leeren?';
@@ -710,28 +728,28 @@ class AppLocalizationsDe extends AppLocalizations {
   String get quoteExportImage => 'Bild PNG';
 
   @override
-  String get quoteExportMarkdown => 'Markdown kopieren';
+  String get quoteExportMarkdown => 'Text kopieren';
 
   @override
   String get quoteExportVideoSub => 'Karte mit Vorlesestimme';
 
   @override
-  String get quoteExportVoiceSub => 'Nur Audio · Telegram';
+  String get quoteExportVoiceSub => 'für Telegram';
 
   @override
   String get quoteExportImageSub => 'Sofort · ohne Vertonung';
 
   @override
-  String get quoteExportMarkdownSub => 'Mit Autor und Kapitel';
+  String get quoteExportMarkdownSub => 'für Notizen, mit Autor und Kapitel';
 
   @override
-  String get quoteCopied => 'Markdown-Zitat kopiert';
+  String get quoteCopied => 'Text kopiert';
 
   @override
   String get quoteFragmentButton => 'Ausschnitt';
 
   @override
-  String get quoteStyleButton => 'Schrift';
+  String get quoteStyleButton => 'Stil';
 
   @override
   String get quoteShareButton => 'Teilen';

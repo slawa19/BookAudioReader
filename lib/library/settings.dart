@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 
 import 'secret_store.dart';
@@ -35,6 +37,7 @@ class AppSettings extends ChangeNotifier {
   final SecretStore? _secretStore;
   Future<void> _secretWriter = Future.value();
   bool _secretWriteFailed = false;
+  int _keyRevision = 0;
 
   ThemeChoice _theme = ThemeChoice.system;
   int _fontStep = defaultFontStep;
@@ -55,7 +58,7 @@ class AppSettings extends ChangeNotifier {
   /// Interface language: a language code or `null` — "Same as system" (the phone language; if unsupported — English).
   String? get language => _language;
 
-  /// Global target translation language: a language code or `null` — "Same as interface" (Spec 004, FR-5).
+  /// Global target translation language: a language code or `null` — "Same as interface".
   String? get translationLanguage => _translationLanguage;
 
   /// Resolves [translationLanguage] against the active interface language code.
@@ -110,6 +113,7 @@ class AppSettings extends ChangeNotifier {
   set modelId(String v) => _set(() => _modelId = v);
   set notificationsAsked(bool v) => _set(() => _notificationsAsked = v);
   set apiKey(String? v) {
+    _keyRevision++;
     final value = v?.replaceAll(RegExp(r'[\s\p{Cc}\p{Default_Ignorable_Code_Point}]', unicode: true), '');
     _apiKey = value == null || value.isEmpty ? null : value;
     final store = _secretStore;
@@ -125,6 +129,32 @@ class AppSettings extends ChangeNotifier {
       });
     }
     notifyListeners();
+  }
+
+  Future<void> deleteApiKey() async {
+    final store = _secretStore;
+    final gate = Completer<void>();
+    final previous = _secretWriter;
+    final revision = _keyRevision;
+    _secretWriter = previous.then((_) => gate.future);
+    try {
+      await previous;
+      if (store != null) {
+        try {
+          await store.delete();
+          _secretWriteFailed = false;
+        } catch (_) {
+          throw const SecretStoreException();
+        }
+      }
+      // A replacement queued during deletion already updated the in-memory key.
+      if (_keyRevision == revision) {
+        _apiKey = null;
+        notifyListeners();
+      }
+    } finally {
+      gate.complete();
+    }
   }
 
   /// Called by the library before the app is ready. A read failure after
@@ -155,7 +185,7 @@ class AppSettings extends ChangeNotifier {
   }
 }
 
-/// Resolves global [translationLanguage] override against [interfaceLanguageCode] (Spec 004, FR-5).
+/// Resolves global [translationLanguage] override against [interfaceLanguageCode].
 String resolveTranslationLanguage(String? translationLanguage, String interfaceLanguageCode) =>
     (translationLanguage != null && translationLanguage.isNotEmpty)
         ? translationLanguage

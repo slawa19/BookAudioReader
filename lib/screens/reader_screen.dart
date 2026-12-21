@@ -88,6 +88,7 @@ class ReaderScreenState extends State<ReaderScreen> {
   late ReadingPosition _anchor;
   ReadingPosition? _heldAfterClose;
   double _topInset = 0;
+  double? _topBarHeight;
   double _bottomInset = 0;
   late PageStyle _style;
   late EdgeInsets _pad;
@@ -1467,8 +1468,16 @@ class ReaderScreenState extends State<ReaderScreen> {
   }
 
   Future<void> _openContents() async {
-    final chapter = await _push<int>(TocScreen(services: s, book: book, current: _current.chapter));
-    if (chapter == null || !mounted) return;
+    var openRecap = false;
+    final chapter = await _push<int>(TocScreen(
+      services: s,
+      book: book,
+      current: _current.chapter,
+      onOpenRecap: () => openRecap = true,
+    ));
+    if (!mounted) return;
+    if (openRecap) return _openRecapSheet();
+    if (chapter == null) return;
     // The new _Slide are hidden at once: the pop result arrives before the first return frame.
     _panelsVersion++;
     _setPanels(false);
@@ -1721,7 +1730,7 @@ class ReaderScreenState extends State<ReaderScreen> {
             ),
             if (s.library.bookViewMode(book.id) != ViewMode.original && (_translatingVisible || _translationError != null))
               Positioned(
-                top: _topInset + 8,
+                top: _panels ? ((_topBarHeight ?? _topInset) + 8) : (_topInset + 8),
                 left: 16,
                 right: 16,
                 child: Center(
@@ -1791,18 +1800,24 @@ class ReaderScreenState extends State<ReaderScreen> {
               visible: _panels,
               from: const Offset(0, -1),
               alignment: Alignment.topCenter,
-              child: _TopBar(
-                title: book.title,
-                subtitle: chapterLabel(book, previewChapter),
-                chapterExcerpt: book.chapters[previewChapter].title.trim().isEmpty,
-                // The "Back" arrow in the header closes the book at once; the system "Back" — in the order of decision
-                // J.
-                onBack: () => Navigator.of(context).pop(),
-                onContents: _openContents,
-                onRecap: s.recap == null ? null : _openRecapSheet,
-                onTranslation: s.translator == null ? null : _openTranslationSheet,
-                onAppearance: () => _afterLayer(showTextAppearanceSheet(context, s.settings, s.themePreviews)),
-                onTitleLongPress: s.openDemoStates == null ? null : () => s.openDemoStates!(context),
+              child: MeasureSize(
+                onChange: (size) {
+                  if (mounted && (_topBarHeight == null || (size.height - _topBarHeight!).abs() > 0.5)) {
+                    setState(() => _topBarHeight = size.height);
+                  }
+                },
+                child: _TopBar(
+                  title: book.title,
+                  subtitle: chapterLabel(book, previewChapter),
+                  chapterExcerpt: book.chapters[previewChapter].title.trim().isEmpty,
+                  // The "Back" arrow in the header closes the book at once; the system "Back" — in the order of decision
+                  // J.
+                  onBack: () => Navigator.of(context).pop(),
+                  onContents: _openContents,
+                  onTranslation: s.translator == null ? null : _openTranslationSheet,
+                  onAppearance: () => _afterLayer(showTextAppearanceSheet(context, s.settings, s.themePreviews)),
+                  onTitleLongPress: s.openDemoStates == null ? null : () => s.openDemoStates!(context),
+                ),
               ),
             ),
             if (!playerVisible)
@@ -1908,7 +1923,7 @@ class ReaderScreenState extends State<ReaderScreen> {
     );
   }
 
-  /// Draggable custom text selection teardrop handles + active magnifier loupe on [BookPage] (Spec 004, FR-7).
+  /// Draggable custom text selection teardrop handles + active magnifier loupe on [BookPage].
   List<Widget> _quoteHandles(BuildContext context, Size area) {
     final sel = _quoteSelection;
     if (sel == null) return const [];
@@ -2206,7 +2221,6 @@ class _TopBar extends StatelessWidget {
     required this.onBack,
     required this.onContents,
     required this.onAppearance,
-    this.onRecap,
     this.onTranslation,
     this.onTitleLongPress,
   });
@@ -2217,7 +2231,6 @@ class _TopBar extends StatelessWidget {
   final VoidCallback onBack;
   final VoidCallback onContents;
   final VoidCallback onAppearance;
-  final VoidCallback? onRecap;
   final VoidCallback? onTranslation;
   final VoidCallback? onTitleLongPress;
 
@@ -2265,13 +2278,6 @@ class _TopBar extends StatelessWidget {
                   ),
                 ),
               ),
-              if (onRecap != null)
-                IconButton(
-                  key: const Key('reader-recap-btn'),
-                  tooltip: l10n.recapTitle,
-                  icon: const Icon(Icons.auto_stories_rounded),
-                  onPressed: onRecap,
-                ),
               if (onTranslation != null)
                 IconButton(
                   key: const Key('reader-translation-btn'),

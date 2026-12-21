@@ -9,11 +9,12 @@ import 'services.dart';
 /// The table of contents (FR-R4) and "Download chapter" for the current chapter (FR-D2, A§6.7). Returns the chosen
 /// chapter.
 class TocScreen extends StatefulWidget {
-  const TocScreen({super.key, required this.services, required this.book, required this.current});
+  const TocScreen({super.key, required this.services, required this.book, required this.current, this.onOpenRecap});
 
   final AppServices services;
   final Book book;
   final int current;
+  final VoidCallback? onOpenRecap;
 
   @override
   State<TocScreen> createState() => _TocScreenState();
@@ -70,6 +71,18 @@ class _TocScreenState extends State<TocScreen> {
             return ListView(
               padding: const EdgeInsets.fromLTRB(12, 4, 12, 24),
               children: [
+                if (widget.services.recap != null)
+                  ListTile(
+                    key: const Key('toc-recap-btn'),
+                    minTileHeight: 48,
+                    leading: const Icon(Icons.auto_stories_rounded),
+                    title: Text(l10n.recapTitle),
+                    trailing: const Icon(Icons.chevron_right_rounded),
+                    onTap: () {
+                      widget.onOpenRecap?.call();
+                      Navigator.pop(context);
+                    },
+                  ),
                 for (var i = 0; i < book.chapters.length; i++)
                   if (chapterLabel(book, i, includeParent: false).isNotEmpty) ...[
                     _ChapterTile(
@@ -241,7 +254,15 @@ class _DownloadBlock extends StatelessWidget {
         color: scheme.surfaceContainerLow,
         child: Padding(
           padding: const EdgeInsets.all(16),
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: children),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            ...children,
+            const SizedBox(height: 8),
+            Text(
+              l10n.downloadSavedNote,
+              key: const Key('download-saved-note'),
+              style: theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
+            ),
+          ]),
         ),
       ),
     );

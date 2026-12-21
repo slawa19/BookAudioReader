@@ -56,7 +56,7 @@ class _RecordingQuoteAudioResolver implements QuoteAudioResolver {
 }
 
 void main() {
-  group('Spec 004 Stage 3 pure-Dart quote logic (FR-7, FR-8)', () {
+  group('Quote logic', () {
     test('extractQuoteText clamps custom ranges to 1,000 chars and identifies whole vs custom blocks', () {
       final longText = 'Alpha beta gamma delta. ' * 60; // > 1400 chars
       final book = Book(
@@ -327,8 +327,8 @@ void main() {
         await settle(tester);
       }
 
-      // Close Aa Font sheet by tapping scrim at top of card.
-      await tester.tapAt(const Offset(160, 80));
+      // The style sheet can fill the screen at large text sizes.
+      await tester.binding.handlePopRoute();
       await tester.pump(const Duration(milliseconds: 400));
       await settle(tester);
 
@@ -346,7 +346,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 500));
       await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
       await settle(tester);
-      expect(find.text('Markdown quote copied'), findsOneWidget);
+      expect(find.text('Text copied'), findsOneWidget);
 
       await openShareAndSelect('quote-format-png');
       // Audio preview box must be hidden for free PNG export.

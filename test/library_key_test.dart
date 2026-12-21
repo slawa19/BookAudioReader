@@ -61,6 +61,67 @@ void main() {
     await library.flush();
     expect(library.settings.hasApiKey, isFalse);
     expect(store.value, 'fake-é-key');
+    library.settings.apiKey = '';
+    await library.flush();
+    expect(store.deletes, 0);
+    expect(store.value, 'fake-é-key');
+  });
+
+  test('deletion follows queued writes, clears the key and survives reload', () async {
+    library.settings.apiKey = 'replacement';
+    await library.settings.deleteApiKey();
+    expect(store.writes, ['replacement']);
+    expect(store.deletes, 1);
+    expect(store.value, isNull);
+    expect(library.settings.apiKey, isNull);
+    await library.flush();
+    library.dispose();
+    library.settings.dispose();
+    await start();
+    expect(library.settings.hasApiKey, isFalse);
+  });
+
+  test('successful deletion after a failed key write allows the next flush', () async {
+    store.writeError = StateError('write failed');
+    library.settings.apiKey = 'replacement';
+    await library.settings.deleteApiKey();
+    expect(store.value, isNull);
+    expect(library.settings.apiKey, isNull);
+    await library.flush();
+  });
+
+  test('deletion failure leaves the key intact and allows flush and retry', () async {
+    store.deleteError = StateError('sensitive details');
+    await expectLater(
+      library.settings.deleteApiKey(),
+      throwsA(isA<SecretStoreException>().having((e) => e.toString(), 'message', isNot(contains('sensitive')))),
+    );
+    expect(library.settings.apiKey, 'test-initial-secret');
+    expect(store.value, library.settings.apiKey);
+    await library.flush();
+    store.deleteError = null;
+    await library.settings.deleteApiKey();
+    expect(store.deletes, 2);
+    expect(store.value, isNull);
+    expect(library.settings.hasApiKey, isFalse);
+  });
+
+  test('a replacement submitted during deletion waits and remains the active key', () async {
+    final entered = Completer<void>();
+    final release = Completer<void>();
+    store.beforeDelete = () async {
+      entered.complete();
+      await release.future;
+    };
+    final deletion = library.settings.deleteApiKey();
+    await entered.future;
+    library.settings.apiKey = 'replacement';
+    expect(store.writes, isEmpty);
+    release.complete();
+    await deletion;
+    await library.flush();
+    expect(store.value, 'replacement');
+    expect(library.settings.apiKey, store.value);
   });
 
   test('the key is read before ready; startup does not write it back', () {

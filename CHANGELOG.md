@@ -11,6 +11,12 @@ The target for GitHub Releases is `v0.2.1`, with `BookAudioReader-0.2.1.apk` as 
 
 ### Changed
 
+- Open Recap from Contents. The translation banner now sits below the reader controls, and chapter downloads
+  explain that finished parts are saved.
+- Translation and Recap sheets have clearer headings. Quote styles and storage controls fit narrow screens,
+  voice previews show how to stop playback, and player buttons have more space between them.
+- You can delete your saved Gemini key from Settings.
+
 - External imports stop at 256 MiB. EPUB and zipped FB2 files can contain up to 2,048 entries, with up to
   64 MiB per file and 256 MiB in total after extraction.
 - Dry runs use disposable signing keys. The release workflow checks the version, signing certificate and APK manifest.

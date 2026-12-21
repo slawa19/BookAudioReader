@@ -194,10 +194,10 @@ class _Controls extends StatelessWidget {
           height: 52,
           child: LayoutBuilder(builder: (context, constraints) {
             // The place for both icons is constant. The state yields width to the voice, but not to the buttons.
-            final voiceWidth = math.min(180.0, (constraints.maxWidth - 96) * 0.55);
+            final voiceWidth = math.min(180.0, (constraints.maxWidth - 104) * 0.55);
             return Row(children: [
               ConstrainedBox(
-                constraints: BoxConstraints(minWidth: voiceWidth, maxWidth: constraints.maxWidth - 96),
+                constraints: BoxConstraints(minWidth: voiceWidth, maxWidth: constraints.maxWidth - 104),
                 child: VoiceChip(
                   key: const Key('voice-chip'), voiceName: voiceName, onPressed: onVoice)),
               Expanded(child: busy ? Tooltip(
@@ -225,6 +225,7 @@ class _Controls extends StatelessWidget {
                       icon: const Icon(Icons.my_location_rounded),
                       onPressed: onBackToReading,
                     )),
+              const SizedBox(width: 8),
               SizedBox(width: 48, height: 48, child: IconButton(
                 key: const Key('player-close'), tooltip: l10n.close,
                 icon: const Icon(Icons.close_rounded), onPressed: onClose)),

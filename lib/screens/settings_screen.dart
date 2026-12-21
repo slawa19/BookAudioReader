@@ -30,6 +30,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   final _keyController = TextEditingController();
   final _keyFocus = FocusNode();
   bool _editingKey = false;
+  bool _deletingKey = false;
 
   AppServices get s => widget.services;
 
@@ -122,8 +123,49 @@ class _SettingsScreenState extends State<SettingsScreen> {
     if (ok ?? false) s.narration.clearAllNarration();
   }
 
+  Future<void> _deleteKey() async {
+    final l10n = context.l10n;
+    final services = s;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) {
+        final scheme = Theme.of(context).colorScheme;
+        return AlertDialog(
+          title: Text(l10n.deleteKeyTitle),
+          content: Text(l10n.deleteKeyBody),
+          actionsOverflowDirection: VerticalDirection.down,
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(context, false), child: Text(l10n.cancel)),
+            FilledButton(
+              key: const Key('key-delete-confirm'),
+              style: FilledButton.styleFrom(backgroundColor: scheme.error, foregroundColor: scheme.onError),
+              onPressed: () => Navigator.pop(context, true),
+              child: Text(l10n.delete),
+            ),
+          ],
+        );
+      },
+    );
+    if (confirmed != true || !mounted) return;
+    setState(() => _deletingKey = true);
+    try {
+      await services.settings.deleteApiKey();
+    } catch (_) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(l10n.deleteKeyFailed)));
+      return;
+    } finally {
+      if (mounted) setState(() => _deletingKey = false);
+    }
+    if (services.settings.hasApiKey) return;
+    if (mounted) _keyController.clear();
+    services.translator?.cancelAll();
+    services.downloads.stop();
+    services.sampler.stop();
+    services.narration.close();
+  }
+
   void _saveKey() {
-    // "Done" on an empty field does not touch the key: the interface has no key deletion (rule j).
+    // Only the explicit delete action removes a saved key.
     if (_keyController.text.trim().isNotEmpty) s.settings.apiKey = _keyController.text;
     _keyController.clear();
     setState(() => _editingKey = false);
@@ -228,12 +270,21 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         leading: const Icon(Icons.key_rounded),
                         title: Text(l10n.geminiKey),
                         subtitle: Text('•••• ${settings.apiKeyTail}'),
-                        trailing: IconButton(
-                          key: const Key('key-change'),
-                          tooltip: l10n.change,
-                          icon: const Icon(Icons.edit_outlined),
-                          onPressed: () => setState(() => _editingKey = true),
-                        ),
+                        trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+                          IconButton(
+                            key: const Key('key-change'),
+                            tooltip: l10n.change,
+                            icon: const Icon(Icons.edit_outlined),
+                            onPressed: _deletingKey ? null : () => setState(() => _editingKey = true),
+                          ),
+                          IconButton(
+                            key: const Key('key-delete'),
+                            tooltip: l10n.delete,
+                            style: IconButton.styleFrom(minimumSize: const Size.square(48)),
+                            icon: const Icon(Icons.delete_outline_rounded),
+                            onPressed: _deletingKey ? null : _deleteKey,
+                          ),
+                        ]),
                       ),
                     ListTile(
                       leading: const Icon(Icons.open_in_new_rounded),
@@ -301,18 +352,39 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   ]),
                   const SizedBox(height: 12),
                   _Group(children: [
-                    ListTile(
-                      leading: const Icon(Icons.download_done_rounded),
-                      title: Text(l10n.storage),
-                      subtitle: Text(formatBytes(l10n, s.audio.totalBytes), key: const Key('storage-size')),
-                      trailing: s.audio.totalBytes > 0
-                          ? TextButton(key: const Key('clear'), onPressed: _clear, child: Text(l10n.clear))
-                          : null,
-                    ),
+                    LayoutBuilder(builder: (context, c) {
+                      final stacked = c.maxWidth < 360 || MediaQuery.textScalerOf(context).scale(1) > 1.15;
+                      final clear = s.audio.totalBytes > 0
+                          ? TextButton(
+                              key: const Key('clear'),
+                              style: TextButton.styleFrom(minimumSize: const Size(0, 48)),
+                              onPressed: _clear,
+                              child: Text(l10n.clear),
+                            )
+                          : null;
+                      final tile = ListTile(
+                        leading: const Icon(Icons.download_done_rounded),
+                        title: Text(l10n.storage),
+                        subtitle: Text(formatBytes(l10n, s.audio.totalBytes), key: const Key('storage-size')),
+                        trailing: stacked ? null : clear,
+                      );
+                      if (!stacked || clear == null) return tile;
+                      return Column(children: [
+                        tile,
+                        Align(alignment: AlignmentDirectional.centerStart, child: clear),
+                      ]);
+                    }),
                   ]),
                   Padding(
                     padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
                     child: Text(l10n.storageNote, style: theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant)),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+                    child: Text(
+                      l10n.storageSingleBookHint,
+                      style: theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
+                    ),
                   ),
                 ]),
               ),

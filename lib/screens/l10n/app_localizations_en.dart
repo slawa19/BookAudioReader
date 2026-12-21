@@ -238,6 +238,16 @@ class AppLocalizationsEn extends AppLocalizations {
   String get changeKey => 'Change key';
 
   @override
+  String get deleteKeyTitle => 'Delete Gemini key?';
+
+  @override
+  String get deleteKeyBody => 'The saved key will be removed from this phone.';
+
+  @override
+  String get deleteKeyFailed =>
+      'Couldn’t delete the key from secure storage. Try again.';
+
+  @override
   String get errorOtherTitle => 'Google refused to narrate';
 
   @override
@@ -328,6 +338,9 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get downloadingWhileOpen => 'Runs while the app is open.';
+
+  @override
+  String get downloadSavedNote => 'Finished parts are saved';
 
   @override
   String get stopDownload => 'Stop';
@@ -474,6 +487,10 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get storageNote =>
       'Narrated audio is not paid for twice. After clearing, it has to be narrated and paid for again.';
+
+  @override
+  String get storageSingleBookHint =>
+      'You can delete one book’s narration with a long press on the shelf.';
 
   @override
   String get clearTitle => 'Clear narration?';
@@ -702,34 +719,34 @@ class AppLocalizationsEn extends AppLocalizations {
   String get quoteExportVideo => 'Video MP4';
 
   @override
-  String get quoteExportVoice => 'Telegram voice';
+  String get quoteExportVoice => 'Voice message';
 
   @override
   String get quoteExportImage => 'Image PNG';
 
   @override
-  String get quoteExportMarkdown => 'Copy Markdown';
+  String get quoteExportMarkdown => 'Copy text';
 
   @override
   String get quoteExportVideoSub => 'Card with narrator voice';
 
   @override
-  String get quoteExportVoiceSub => 'Audio only · Telegram';
+  String get quoteExportVoiceSub => 'for Telegram';
 
   @override
   String get quoteExportImageSub => 'Instant image · no TTS';
 
   @override
-  String get quoteExportMarkdownSub => 'With author and chapter';
+  String get quoteExportMarkdownSub => 'for notes, with author and chapter';
 
   @override
-  String get quoteCopied => 'Markdown quote copied';
+  String get quoteCopied => 'Text copied';
 
   @override
   String get quoteFragmentButton => 'Fragment';
 
   @override
-  String get quoteStyleButton => 'Font';
+  String get quoteStyleButton => 'Style';
 
   @override
   String get quoteShareButton => 'Share';

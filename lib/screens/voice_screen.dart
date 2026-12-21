@@ -112,17 +112,17 @@ class _VoiceScreenState extends State<VoiceScreen> {
                     ),
                   ),
                 ),
-              _header(context, l10n.female(female.length)),
-              _list(context, female),
-              _header(context, l10n.male(male.length)),
-              _list(context, male),
               SliverToBoxAdapter(
                 child: Padding(
-                  padding: const EdgeInsets.fromLTRB(24, 16, 24, 24),
+                  padding: const EdgeInsets.fromLTRB(24, 16, 24, 0),
                   child: Text(l10n.probeNote(s.sampler.phraseFor(_language(context))),
                       style: theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant)),
                 ),
               ),
+              _header(context, l10n.female(female.length)),
+              _list(context, female),
+              _header(context, l10n.male(male.length)),
+              _list(context, male),
             ]),
           ),
         ),
@@ -157,7 +157,9 @@ class _VoiceScreenState extends State<VoiceScreen> {
               value: v.name,
               selected: _value == v.name,
               title: v.name,
-              subtitle: voiceCharacter(context.l10n, v.character),
+              subtitle: widget.book != null && _value == _asSettings && v.name == s.settings.voice
+                  ? '${voiceCharacter(context.l10n, v.character)} · ${context.l10n.voiceAsSettings}'
+                  : voiceCharacter(context.l10n, v.character),
               error: sampling == SampleState.failed ? s.sampler.errorMessage : null,
               trailing: _ProbeButton(
                 key: Key('probe-${v.name}'),
@@ -231,47 +233,31 @@ class _ProbeButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final label = Text(context.l10n.probe);
-    if (compact) {
-      final busy = state == SampleState.loading || state == SampleState.playing;
-      final icon = busy
-          ? SizedBox(
-              width: 20,
-              height: 20,
-              child: CircularProgressIndicator(
-                  value: state == SampleState.playing ? progress : null, strokeWidth: 2.5, color: scheme.onPrimary),
-            )
-          : Icon(state == SampleState.failed ? Icons.refresh_rounded : Icons.play_arrow_rounded);
-      return busy
-          ? IconButton.filled(tooltip: context.l10n.probe, onPressed: onPressed, icon: icon)
-          : IconButton.filledTonal(tooltip: context.l10n.probe, onPressed: onPressed, icon: icon);
-    }
-    // Touch target at least 48 dp (FR-R8): standard density and a minimum of 48.
-    final style = FilledButton.styleFrom(minimumSize: const Size(48, 48), visualDensity: VisualDensity.standard);
-    if (state == SampleState.idle || state == SampleState.failed) {
-      return FilledButton.tonalIcon(
-        style: style,
-        onPressed: onPressed,
-        icon: Icon(state == SampleState.failed ? Icons.refresh_rounded : Icons.play_arrow_rounded, size: 20),
-        label: label,
-      );
-    }
-    return FilledButton.icon(
-      style: style,
-      onPressed: onPressed,
-      icon: SizedBox(
-        width: 18,
-        height: 18,
-        child: state == SampleState.loading
-            ? CircularProgressIndicator(strokeWidth: 2.5, color: scheme.onPrimary)
-            : CircularProgressIndicator(
-                value: progress,
+    final busy = state == SampleState.loading || state == SampleState.playing;
+    final label = busy ? context.l10n.stopShort : context.l10n.probe;
+    final icon = busy
+        ? SizedBox.square(
+            dimension: 22,
+            child: Stack(alignment: Alignment.center, children: [
+              CircularProgressIndicator(
+                value: state == SampleState.playing ? progress : null,
                 strokeWidth: 2.5,
                 color: scheme.onPrimary,
-                backgroundColor: scheme.onPrimary.withValues(alpha: 0.3),
               ),
-      ),
-      label: label,
-    );
+              const Icon(Icons.stop_rounded, size: 16),
+            ]),
+          )
+        : Icon(state == SampleState.failed ? Icons.refresh_rounded : Icons.play_arrow_rounded, size: 20);
+    const target = Size(48, 48);
+    if (compact) {
+      final style = IconButton.styleFrom(minimumSize: target, visualDensity: VisualDensity.standard);
+      return busy
+          ? IconButton.filled(style: style, tooltip: label, onPressed: onPressed, icon: icon)
+          : IconButton.filledTonal(style: style, tooltip: label, onPressed: onPressed, icon: icon);
+    }
+    final style = FilledButton.styleFrom(minimumSize: target, visualDensity: VisualDensity.standard);
+    return busy
+        ? FilledButton.icon(style: style, onPressed: onPressed, icon: icon, label: Text(label))
+        : FilledButton.tonalIcon(style: style, onPressed: onPressed, icon: icon, label: Text(label));
   }
 }

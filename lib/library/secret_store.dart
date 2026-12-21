@@ -2,6 +2,7 @@
 abstract interface class SecretStore {
   Future<String?> read();
   Future<void> write(String value);
+  Future<void> delete();
 }
 
 /// The platform error text may contain the secret, so it does not go outside.

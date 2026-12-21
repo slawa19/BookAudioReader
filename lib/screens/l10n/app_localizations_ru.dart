@@ -238,6 +238,16 @@ class AppLocalizationsRu extends AppLocalizations {
   String get changeKey => 'Изменить ключ';
 
   @override
+  String get deleteKeyTitle => 'Удалить ключ Gemini?';
+
+  @override
+  String get deleteKeyBody => 'Сохранённый ключ будет удалён с этого телефона.';
+
+  @override
+  String get deleteKeyFailed =>
+      'Не удалось удалить ключ из защищённого хранилища. Повторите попытку.';
+
+  @override
   String get errorOtherTitle => 'Google отказал в озвучке';
 
   @override
@@ -330,6 +340,9 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get downloadingWhileOpen => 'Идёт, пока приложение открыто.';
+
+  @override
+  String get downloadSavedNote => 'Готовое сохраняется';
 
   @override
   String get stopDownload => 'Остановить';
@@ -476,6 +489,10 @@ class AppLocalizationsRu extends AppLocalizations {
   @override
   String get storageNote =>
       'Озвученное второй раз не оплачивается. После очистки его придётся озвучить и оплатить заново.';
+
+  @override
+  String get storageSingleBookHint =>
+      'Озвучку одной книги можно удалить долгим нажатием на полке.';
 
   @override
   String get clearTitle => 'Очистить озвучку?';
@@ -705,34 +722,34 @@ class AppLocalizationsRu extends AppLocalizations {
   String get quoteExportVideo => 'Видео MP4';
 
   @override
-  String get quoteExportVoice => 'Войс для Telegram';
+  String get quoteExportVoice => 'Голосовое сообщение';
 
   @override
   String get quoteExportImage => 'Картинка PNG';
 
   @override
-  String get quoteExportMarkdown => 'Скопировать Markdown';
+  String get quoteExportMarkdown => 'Скопировать текст';
 
   @override
   String get quoteExportVideoSub => 'Карточка с голосом чтеца';
 
   @override
-  String get quoteExportVoiceSub => 'Только звук · для Telegram';
+  String get quoteExportVoiceSub => 'для Telegram';
 
   @override
   String get quoteExportImageSub => 'Без озвучки · мгновенно';
 
   @override
-  String get quoteExportMarkdownSub => 'С автором и главой';
+  String get quoteExportMarkdownSub => 'для заметок, с автором и главой';
 
   @override
-  String get quoteCopied => 'Цитата скопирована в Markdown';
+  String get quoteCopied => 'Текст скопирован';
 
   @override
   String get quoteFragmentButton => 'Фрагмент';
 
   @override
-  String get quoteStyleButton => 'Шрифт';
+  String get quoteStyleButton => 'Вид';
 
   @override
   String get quoteShareButton => 'Поделиться';

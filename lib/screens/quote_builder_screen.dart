@@ -26,7 +26,7 @@ enum _QuoteExportFormat { mp4, ogg, png, markdown }
 
 typedef QuoteBuilderResult = ({QuoteSpan span, bool isTranslated});
 
-/// Audio Quote Card Builder with a calm 4-element canvas-first layout (Spec 004, FR-7, FR-8).
+/// Audio Quote Card Builder with a calm 4-element canvas-first layout.
 class QuoteBuilderScreen extends StatefulWidget {
   const QuoteBuilderScreen({
     super.key,
@@ -816,6 +816,19 @@ class _QuoteBuilderScreenState extends State<QuoteBuilderScreen> {
     }
   }
 
+  Widget _styleOptions(List<Widget> options) => LayoutBuilder(
+        builder: (context, c) {
+          const gap = 8.0;
+          final columns = c.maxWidth < 360 || MediaQuery.textScalerOf(context).scale(1) > 1.15 ? 2 : 4;
+          final width = (c.maxWidth - gap * (columns - 1)) / columns;
+          return Wrap(
+            spacing: gap,
+            runSpacing: gap,
+            children: [for (final option in options) SizedBox(width: width, child: option)],
+          );
+        },
+      );
+
   Future<void> _openStyleSheet() async {
     setState(() {
       _statusMessage = null;
@@ -934,92 +947,80 @@ class _QuoteBuilderScreenState extends State<QuoteBuilderScreen> {
                     const SizedBox(height: 8),
                     Text(l10n.quoteThemeLabel, style: theme.textTheme.titleSmall?.copyWith(color: scheme.onSurface)),
                     const SizedBox(height: 8),
-                    Row(
-                      children: [
-                        for (var i = 0; i < themeTiles.length; i++) ...[
-                          if (i > 0) const SizedBox(width: 8),
-                          Expanded(
-                            child: InkWell(
-                              key: Key(themeTiles[i].$3),
-                              borderRadius: BorderRadius.circular(12),
-                              onTap: () {
-                                setState(() => _theme = themeTiles[i].$1);
-                                setSheetState(() {});
-                              },
-                              child: Column(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Container(
-                                    height: 44,
-                                    decoration: BoxDecoration(
-                                      color: themeTiles[i].$4,
-                                      borderRadius: BorderRadius.circular(10),
-                                      border: Border.all(
-                                        color: _theme == themeTiles[i].$1 ? scheme.primary : scheme.outlineVariant,
-                                        width: _theme == themeTiles[i].$1 ? 2.5 : 1,
-                                      ),
-                                    ),
-                                    alignment: Alignment.center,
-                                    child: Text(
-                                      'Аа',
-                                      style: TextStyle(
-                                        fontFamily: bookFontFamily,
-                                        fontSize: 15,
-                                        fontWeight: FontWeight.w700,
-                                        color: themeTiles[i].$5,
-                                      ),
-                                    ),
+                    _styleOptions([
+                      for (final item in themeTiles)
+                        InkWell(
+                          key: Key(item.$3),
+                          borderRadius: BorderRadius.circular(12),
+                          onTap: () {
+                            setState(() => _theme = item.$1);
+                            setSheetState(() {});
+                          },
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Container(
+                                constraints: const BoxConstraints(minHeight: 48),
+                                decoration: BoxDecoration(
+                                  color: item.$4,
+                                  borderRadius: BorderRadius.circular(10),
+                                  border: Border.all(
+                                    color: _theme == item.$1 ? scheme.primary : scheme.outlineVariant,
+                                    width: _theme == item.$1 ? 2.5 : 1,
                                   ),
-                                  const SizedBox(height: 4),
-                                  Text(
-                                    themeTiles[i].$2,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: theme.textTheme.labelSmall?.copyWith(
-                                      color: _theme == themeTiles[i].$1 ? scheme.primary : scheme.onSurfaceVariant,
-                                      fontWeight: _theme == themeTiles[i].$1 ? FontWeight.w700 : FontWeight.w400,
-                                    ),
+                                ),
+                                alignment: Alignment.center,
+                                child: Text(
+                                  'Аа',
+                                  style: TextStyle(
+                                    fontFamily: bookFontFamily,
+                                    fontSize: 15,
+                                    fontWeight: FontWeight.w700,
+                                    color: item.$5,
                                   ),
-                                ],
+                                ),
                               ),
-                            ),
+                              const SizedBox(height: 4),
+                              Text(
+                                item.$2,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: theme.textTheme.labelSmall?.copyWith(
+                                  color: _theme == item.$1 ? scheme.primary : scheme.onSurfaceVariant,
+                                  fontWeight: _theme == item.$1 ? FontWeight.w700 : FontWeight.w400,
+                                ),
+                              ),
+                            ],
                           ),
-                        ],
-                      ],
-                    ),
+                        ),
+                    ]),
                     const SizedBox(height: 12),
                     Text(l10n.quoteAspectLabel, style: theme.textTheme.titleSmall?.copyWith(color: scheme.onSurface)),
                     const SizedBox(height: 8),
-                    Row(
-                      children: [
-                        for (var i = 0; i < aspectChoices.length; i++) ...[
-                          if (i > 0) const SizedBox(width: 8),
-                          Expanded(
-                            child: OutlinedButton(
-                              key: Key(aspectChoices[i].$3),
-                              style: OutlinedButton.styleFrom(
-                                minimumSize: const Size(0, 40),
-                                padding: const EdgeInsets.symmetric(horizontal: 4),
-                                backgroundColor: _aspectChoice == aspectChoices[i].$1
-                                    ? scheme.primaryContainer
-                                    : scheme.surfaceContainerLow,
-                                foregroundColor: _aspectChoice == aspectChoices[i].$1
-                                    ? scheme.onPrimaryContainer
-                                    : scheme.onSurface,
-                                side: BorderSide(
-                                  color: _aspectChoice == aspectChoices[i].$1 ? scheme.primary : scheme.outlineVariant,
-                                ),
-                              ),
-                              onPressed: () {
-                                setState(() => _aspectChoice = aspectChoices[i].$1);
-                                setSheetState(() {});
-                              },
-                              child: Text(aspectChoices[i].$2, maxLines: 1, overflow: TextOverflow.ellipsis),
+                    _styleOptions([
+                      for (final item in aspectChoices)
+                        OutlinedButton(
+                          key: Key(item.$3),
+                          style: OutlinedButton.styleFrom(
+                            minimumSize: const Size(0, 48),
+                            padding: const EdgeInsets.symmetric(horizontal: 4),
+                            backgroundColor: _aspectChoice == item.$1
+                                ? scheme.primaryContainer
+                                : scheme.surfaceContainerLow,
+                            foregroundColor: _aspectChoice == item.$1
+                                ? scheme.onPrimaryContainer
+                                : scheme.onSurface,
+                            side: BorderSide(
+                              color: _aspectChoice == item.$1 ? scheme.primary : scheme.outlineVariant,
                             ),
                           ),
-                        ],
-                      ],
-                    ),
+                          onPressed: () {
+                            setState(() => _aspectChoice = item.$1);
+                            setSheetState(() {});
+                          },
+                          child: Text(item.$2, maxLines: 1, overflow: TextOverflow.ellipsis),
+                        ),
+                    ]),
                     if (_canTranslateBook(context)) ...[
                       const Divider(height: 20),
                       SwitchListTile.adaptive(
@@ -1384,10 +1385,15 @@ class _QuoteBuilderScreenState extends State<QuoteBuilderScreen> {
                               right: 0,
                               top: metrics.cardHeight * 0.847,
                               height: metrics.cardHeight * 0.068,
-                              child: IgnorePointer(
+                              child: GestureDetector(
+                                key: const Key('quote-wave-toggle'),
+                                behavior: HitTestBehavior.opaque,
+                                onTap: _busy || _translating || _previewPreparing || (_needsTranslation && !_translationReady)
+                                    ? null
+                                    : () => _toggleAudioPreview(extracted: extracted, activeSpan: _span),
                                 child: _QuoteWaveOverlay(
                                   theme: _theme,
-                                  progress: _previewPlaying ? _previewProgress : 0.25,
+                                  progress: _previewPlaying ? _previewProgress : 0.0,
                                 ),
                               ),
                             ),

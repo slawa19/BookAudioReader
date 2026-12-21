@@ -28,7 +28,7 @@ import 'support/harness.dart';
 import 'support/playback_harness.dart';
 
 void main() {
-  group('Spec 004 Stage 2 unit tests', () {
+  group('Translation unit tests', () {
     test('AppSettings.translationLanguage resolves Same as interface by default and persists override', () {
       final settings = AppSettings(voice: defaultVoiceName, modelId: TtsModel.flash.id);
       expect(settings.translationLanguage, isNull);
@@ -174,7 +174,8 @@ void main() {
         controller.dispose();
         translator.dispose();
         queue.dispose();
-        await ioSettled();
+        await queue.drain();
+        await translator.waitForPrefetches();
         await library.flush();
         library.dispose();
       });
@@ -224,7 +225,7 @@ void main() {
     });
   });
 
-  group('Spec 004 Stage 2 widget tests (narrow 320dp + 1.5x font scale)', () {
+  group('Translation widget tests (narrow 320dp + 1.5x font scale)', () {
     testWidgets('Settings Translation language sheet, Reader 文A sheet, and Recap sheet fit cleanly', (tester) async {
       final p = await pumpPrototype(tester, size: phone320, textScale: 1.5, locale: 'en');
       expect(tester.takeException(), isNull);
@@ -252,12 +253,11 @@ void main() {
       await settle(tester);
       await openBook(tester, 'Капитанская дочка');
 
-      // Show panels to access 文A and Recap buttons (wait past FreshLayerGuard 350ms).
+      // Show panels to access reading mode and Contents (wait past FreshLayerGuard 350ms).
       await tester.tapAt(const Offset(160, 320));
       await tester.pump(const Duration(milliseconds: 400));
       await settle(tester);
       expect(find.byKey(const Key('reader-translation-btn')), findsOneWidget);
-      expect(find.byKey(const Key('reader-recap-btn')), findsOneWidget);
 
       // Open 文A sheet and switch to Bilingual.
       await tester.tap(find.byKey(const Key('reader-translation-btn')));
@@ -274,7 +274,11 @@ void main() {
       Navigator.of(tester.element(find.byKey(const Key('translation-sheet')))).pop();
       await tester.pump(const Duration(milliseconds: 400));
       await settle(tester);
-      await tester.tap(find.byKey(const Key('reader-recap-btn')));
+      await tester.tap(find.byIcon(Icons.toc_rounded));
+      await settle(tester);
+      final recap = find.byKey(const Key('toc-recap-btn'));
+      await tester.ensureVisible(recap);
+      await tester.tap(recap);
       await tester.pump(const Duration(milliseconds: 400));
       await settle(tester);
       expect(find.byKey(const Key('recap-sheet')), findsOneWidget);
@@ -282,7 +286,7 @@ void main() {
     });
   });
 
-  group('Spec 004 Gate 2 regression tests', () {
+  group('Translation regression tests', () {
     test('Bilingual ChapterPagination preserves block anchor when original offset exceeds translation length and backfills without extra gap', () async {
       final book = Book(
         id: 'bi-anchor',
@@ -402,7 +406,8 @@ void main() {
         controller.dispose();
         translator.dispose();
         queue.dispose();
-        await ioSettled();
+        await queue.drain();
+        await translator.waitForPrefetches();
         await library.flush();
         library.dispose();
       });

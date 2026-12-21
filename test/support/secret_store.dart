@@ -6,9 +6,12 @@ class TestSecretStore implements SecretStore {
 
   String? value;
   int reads = 0;
+  int deletes = 0;
   final List<String> writes = [];
   Object? readError;
   Object? writeError;
+  Object? deleteError;
+  Future<void> Function()? beforeDelete;
   Future<void> Function(String value)? beforeWrite;
 
   @override
@@ -24,5 +27,13 @@ class TestSecretStore implements SecretStore {
     if (writeError != null) throw writeError!;
     writes.add(value);
     this.value = value;
+  }
+
+  @override
+  Future<void> delete() async {
+    deletes++;
+    await beforeDelete?.call();
+    if (deleteError != null) throw deleteError!;
+    value = null;
   }
 }

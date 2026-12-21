@@ -20,7 +20,7 @@ void main() {
   });
 
   test(
-    'AndroidSecretStore reads and writes through the real Dart code of the package',
+    'AndroidSecretStore reads, writes and deletes through the real Dart code of the package',
     () async {
       final calls = <MethodCall>[];
       String? saved;
@@ -33,13 +33,19 @@ void main() {
           saved = arguments['value']! as String;
           return null;
         }
+        if (call.method == 'delete') {
+          saved = null;
+          return null;
+        }
         fail('Unexpected channel method: ${call.method}');
       });
       final store = AndroidSecretStore();
       expect(await store.read(), isNull);
       await store.write('test-platform-secret');
       expect(await store.read(), 'test-platform-secret');
-      expect(calls.map((call) => call.method), ['read', 'write', 'read']);
+      await store.delete();
+      expect(await store.read(), isNull);
+      expect(calls.map((call) => call.method), ['read', 'write', 'read', 'delete', 'read']);
       expect(store.toString(), isNot(contains('test-platform-secret')));
     },
   );
@@ -73,7 +79,7 @@ void main() {
     }
   });
 
-  for (final operation in ['read', 'write']) {
+  for (final operation in ['read', 'write', 'delete']) {
     test(
       'a platform error during $operation does not reveal the secret or details',
       () async {
@@ -86,9 +92,11 @@ void main() {
         });
         final store = AndroidSecretStore();
         await expectLater(
-          operation == 'read'
-              ? store.read()
-              : store.write('test-platform-secret'),
+          switch (operation) {
+            'read' => store.read(),
+            'delete' => store.delete(),
+            _ => store.write('test-platform-secret'),
+          },
           throwsA(
             isA<SecretStoreException>().having(
               (error) => error.toString(),

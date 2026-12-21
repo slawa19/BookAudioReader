@@ -12,6 +12,7 @@ import 'package:audiobook_reader/screens/reader_sheets.dart';
 import 'package:audiobook_reader/screens/settings_screen.dart';
 import 'package:audiobook_reader/screens/toc_screen.dart';
 import 'package:audiobook_reader/screens/voice_screen.dart';
+import 'package:audiobook_reader/tts/voices.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -94,7 +95,8 @@ void main() {
       expect(text.overflow, TextOverflow.ellipsis);
       expect(text.style!.fontFamily, tester.widget<Text>(find.text('Настоящее название')).style!.fontFamily);
       expect(text.style!.color, Theme.of(tester.element(excerpt)).colorScheme.onSurfaceVariant);
-      expect(find.byType(ListTile), findsNWidgets(3));
+      expect(find.byKey(const Key('toc-recap-btn')), findsOneWidget);
+      expect(find.byType(ListTile), findsNWidgets(4));
       expect(find.text('После картинки'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
@@ -117,9 +119,7 @@ void main() {
       final list = find.byType(CustomScrollView);
       expect(tester.getRect(list).bottom, lessThanOrEqualTo(safeBottom));
       final l10n = AppLocalizations.of(tester.element(list));
-      final tail = find.text(
-        screen is SettingsScreen ? l10n.storageNote : l10n.probeNote(p.sampler.phraseFor(l10n.localeName)),
-      );
+      final tail = find.text(screen is SettingsScreen ? l10n.storageSingleBookHint : allVoices.last.name);
       await tester.scrollUntilVisible(
         tail,
         300,

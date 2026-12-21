@@ -24,4 +24,13 @@ class AndroidSecretStore implements SecretStore {
       throw const SecretStoreException();
     }
   }
+
+  @override
+  Future<void> delete() async {
+    try {
+      await _storage.delete(key: _key);
+    } catch (_) {
+      throw const SecretStoreException();
+    }
+  }
 }

@@ -239,6 +239,17 @@ class AppLocalizationsPl extends AppLocalizations {
   String get changeKey => 'Zmień klucz';
 
   @override
+  String get deleteKeyTitle => 'Usunąć klucz Gemini?';
+
+  @override
+  String get deleteKeyBody =>
+      'Zapisany klucz zostanie usunięty z tego telefonu.';
+
+  @override
+  String get deleteKeyFailed =>
+      'Nie udało się usunąć klucza z bezpiecznego magazynu. Spróbuj ponownie.';
+
+  @override
   String get errorOtherTitle => 'Google odmówił nagrania';
 
   @override
@@ -331,6 +342,9 @@ class AppLocalizationsPl extends AppLocalizations {
 
   @override
   String get downloadingWhileOpen => 'Działa, dopóki aplikacja jest otwarta.';
+
+  @override
+  String get downloadSavedNote => 'Gotowe części są zapisywane';
 
   @override
   String get stopDownload => 'Zatrzymaj';
@@ -477,6 +491,10 @@ class AppLocalizationsPl extends AppLocalizations {
   @override
   String get storageNote =>
       'Za nagrany dźwięk nie płaci się drugi raz. Po wyczyszczeniu trzeba go nagrać i opłacić od nowa.';
+
+  @override
+  String get storageSingleBookHint =>
+      'Nagranie jednej książki możesz usunąć długim naciśnięciem na półce.';
 
   @override
   String get clearTitle => 'Wyczyścić nagrania?';
@@ -712,28 +730,28 @@ class AppLocalizationsPl extends AppLocalizations {
   String get quoteExportImage => 'Obraz PNG';
 
   @override
-  String get quoteExportMarkdown => 'Kopiuj Markdown';
+  String get quoteExportMarkdown => 'Skopiuj tekst';
 
   @override
   String get quoteExportVideoSub => 'Karta z głosem lektora';
 
   @override
-  String get quoteExportVoiceSub => 'Tylko dźwięk · Telegram';
+  String get quoteExportVoiceSub => 'dla Telegrama';
 
   @override
   String get quoteExportImageSub => 'Bez dźwięku · od razu';
 
   @override
-  String get quoteExportMarkdownSub => 'Z autorem i rozdziałem';
+  String get quoteExportMarkdownSub => 'do notatek, z autorem i rozdziałem';
 
   @override
-  String get quoteCopied => 'Skopiowano cytat Markdown';
+  String get quoteCopied => 'Tekst skopiowany';
 
   @override
   String get quoteFragmentButton => 'Fragment';
 
   @override
-  String get quoteStyleButton => 'Czcionka';
+  String get quoteStyleButton => 'Wygląd';
 
   @override
   String get quoteShareButton => 'Udostępnij';

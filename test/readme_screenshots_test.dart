@@ -126,7 +126,11 @@ void main() {
     await openAlice(tester, p, at: const ReadingPosition(58, 0));
     await seedDemoCharacters(p, currentBook(tester));
     await tapCenter(tester);
-    await tester.tap(find.byKey(const Key('reader-recap-btn')));
+    await tester.tap(find.byIcon(Icons.toc_rounded));
+    await settle(tester);
+    final recap = find.byKey(const Key('toc-recap-btn'));
+    await tester.ensureVisible(recap);
+    await tester.tap(recap);
     await settle(tester);
     expect(find.byKey(const Key('recap-sheet')), findsOneWidget);
     expect(find.text(demoRecapChapter3Start), findsOneWidget);

@@ -488,6 +488,24 @@ abstract class AppLocalizations {
   /// **'Изменить ключ'**
   String get changeKey;
 
+  /// No description provided for @deleteKeyTitle.
+  ///
+  /// In ru, this message translates to:
+  /// **'Удалить ключ Gemini?'**
+  String get deleteKeyTitle;
+
+  /// No description provided for @deleteKeyBody.
+  ///
+  /// In ru, this message translates to:
+  /// **'Сохранённый ключ будет удалён с этого телефона.'**
+  String get deleteKeyBody;
+
+  /// No description provided for @deleteKeyFailed.
+  ///
+  /// In ru, this message translates to:
+  /// **'Не удалось удалить ключ из защищённого хранилища. Повторите попытку.'**
+  String get deleteKeyFailed;
+
   /// No description provided for @errorOtherTitle.
   ///
   /// In ru, this message translates to:
@@ -589,6 +607,12 @@ abstract class AppLocalizations {
   /// In ru, this message translates to:
   /// **'Идёт, пока приложение открыто.'**
   String get downloadingWhileOpen;
+
+  /// No description provided for @downloadSavedNote.
+  ///
+  /// In ru, this message translates to:
+  /// **'Готовое сохраняется'**
+  String get downloadSavedNote;
 
   /// No description provided for @stopDownload.
   ///
@@ -763,6 +787,12 @@ abstract class AppLocalizations {
   /// In ru, this message translates to:
   /// **'Озвученное второй раз не оплачивается. После очистки его придётся озвучить и оплатить заново.'**
   String get storageNote;
+
+  /// No description provided for @storageSingleBookHint.
+  ///
+  /// In ru, this message translates to:
+  /// **'Озвучку одной книги можно удалить долгим нажатием на полке.'**
+  String get storageSingleBookHint;
 
   /// No description provided for @clearTitle.
   ///
@@ -1175,7 +1205,7 @@ abstract class AppLocalizations {
   /// No description provided for @quoteExportVoice.
   ///
   /// In ru, this message translates to:
-  /// **'Войс для Telegram'**
+  /// **'Голосовое сообщение'**
   String get quoteExportVoice;
 
   /// No description provided for @quoteExportImage.
@@ -1187,7 +1217,7 @@ abstract class AppLocalizations {
   /// No description provided for @quoteExportMarkdown.
   ///
   /// In ru, this message translates to:
-  /// **'Скопировать Markdown'**
+  /// **'Скопировать текст'**
   String get quoteExportMarkdown;
 
   /// No description provided for @quoteExportVideoSub.
@@ -1199,7 +1229,7 @@ abstract class AppLocalizations {
   /// No description provided for @quoteExportVoiceSub.
   ///
   /// In ru, this message translates to:
-  /// **'Только звук · для Telegram'**
+  /// **'для Telegram'**
   String get quoteExportVoiceSub;
 
   /// No description provided for @quoteExportImageSub.
@@ -1211,13 +1241,13 @@ abstract class AppLocalizations {
   /// No description provided for @quoteExportMarkdownSub.
   ///
   /// In ru, this message translates to:
-  /// **'С автором и главой'**
+  /// **'для заметок, с автором и главой'**
   String get quoteExportMarkdownSub;
 
   /// No description provided for @quoteCopied.
   ///
   /// In ru, this message translates to:
-  /// **'Цитата скопирована в Markdown'**
+  /// **'Текст скопирован'**
   String get quoteCopied;
 
   /// No description provided for @quoteFragmentButton.
@@ -1229,7 +1259,7 @@ abstract class AppLocalizations {
   /// No description provided for @quoteStyleButton.
   ///
   /// In ru, this message translates to:
-  /// **'Шрифт'**
+  /// **'Вид'**
   String get quoteStyleButton;
 
   /// No description provided for @quoteShareButton.
