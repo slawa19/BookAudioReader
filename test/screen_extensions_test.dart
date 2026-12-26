@@ -489,7 +489,30 @@ void main() {
     expect(p.settings.hasApiKey, isFalse);
     expect(ext.keySavedCalls, 0);
 
+    // autoSaveKeyOnBlur == true (default): blur still respects validatePersonalKey, trimKeyOnSave, and onPersonalKeySaved.
+    ext.autoSaveBlur = true;
+    ext.validateKeyResult = false;
+    await _showApp(tester, SettingsScreen(services: _wrapServices(p, extensions: ext), focusKey: true));
+    await tester.enterText(field, '  bad-blur  ');
+    FocusManager.instance.primaryFocus?.unfocus();
+    await tester.pumpAndSettle();
+    expect(p.settings.hasApiKey, isFalse);
+    expect(ext.keySavedCalls, 0);
+
+    ext.validateKeyResult = true;
+    await tester.enterText(field, '  AIzaBlurValid123  ');
+    FocusManager.instance.primaryFocus?.unfocus();
+    await tester.pumpAndSettle();
+    expect(p.settings.apiKey, 'AIzaBlurValid123');
+    expect(ext.keySavedCalls, 1);
+
+    // Clear and test autoSaveKeyOnBlur == false.
+    p.settings.apiKey = null;
+    ext.autoSaveBlur = false;
+    ext.keySavedCalls = 0;
+
     // Valid non-empty key trims, writes, and fires onPersonalKeySaved once.
+    await _showApp(tester, SettingsScreen(services: _wrapServices(p, extensions: ext), focusKey: true));
     await tester.enterText(field, '  AIzaValidKey123  ');
     await tester.testTextInput.receiveAction(TextInputAction.done);
     await tester.pumpAndSettle();
@@ -599,6 +622,33 @@ void main() {
     Navigator.of(navCtx).pop();
     await tester.pumpAndSettle();
     expect(ext.leftOrigins.any((o) => identical(o, trOrigin)), isTrue);
+
+    // Switching narration source to translation also awaits authorize(ServiceAction.translation, this).
+    final narSrcPending = Completer<bool>();
+    ext.onAuthorize = (action, origin) => narSrcPending.future;
+    p.library.setBookNarrationSource(book.id, NarrationSource.original);
+    unawaited(
+      showTranslationSheet(
+        navCtx,
+        extensions: ext,
+        book: book,
+        chapterIndex: 0,
+        library: p.library,
+        settings: p.settings,
+        resolveTargetLang: p.services.effectiveTranslationLanguage,
+        translator: trCoord,
+        onNarrationSourceChanged: () {},
+        onTargetLanguageChanged: () {},
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('narration-source-translation')));
+    await tester.pump();
+    narSrcPending.complete(false);
+    await tester.pump();
+    expect(p.library.bookNarrationSource(book.id), NarrationSource.original);
+    Navigator.of(navCtx).pop();
+    await tester.pumpAndSettle();
   });
 
   testWidgets('RecapSheet route-safe dismissal keeps top modal and handles dispose while authorize pending',
@@ -622,17 +672,16 @@ void main() {
       ..onAuthorize = ((action, origin) => authGate.future)
       ..cancelRecap = true
       ..popRecapCancelled = true;
-    unawaited(
-      showRecapSheet(
-        navCtx,
-        extensions: ext,
-        book: book,
-        currentBlock: 0,
-        targetLang: 'en',
-        preferTranslation: false,
-        recap: recapCoord,
-      ),
-    );
+    var recapFutureDone = false;
+    final recapFuture = showRecapSheet(
+      navCtx,
+      extensions: ext,
+      book: book,
+      currentBlock: 0,
+      targetLang: 'en',
+      preferTranslation: false,
+      recap: recapCoord,
+    ).then((_) => recapFutureDone = true);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
     expect(find.byKey(const Key('recap-sheet')), findsOneWidget);
@@ -648,6 +697,8 @@ void main() {
 
     authGate.complete(false);
     await tester.pumpAndSettle();
+    await recapFuture;
+    expect(recapFutureDone, isTrue);
     expect(find.byKey(const Key('recap-sheet')), findsNothing);
     expect(find.byKey(const Key('top-modal')), findsOneWidget);
     Navigator.of(navCtx).pop();

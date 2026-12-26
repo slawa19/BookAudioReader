@@ -183,9 +183,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
   /// Entered in the field but not confirmed by the button: on leaving the field or the screen a non-empty value is
   /// saved, an empty one does not touch the key (gesture review decision E, FR-P7).
   void _keepTypedKey() {
-    if (!(s.extensions?.autoSaveKeyOnBlur ?? true)) return;
-    if (_keyController.text.trim().isEmpty) return;
-    s.settings.apiKey = _keyController.text;
+    final ext = s.extensions;
+    if (!(ext?.autoSaveKeyOnBlur ?? true)) return;
+    final raw = _keyController.text;
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) return;
+    if (ext != null && (!mounted || !ext.validatePersonalKey(context, trimmed))) return;
+    s.settings.apiKey = (ext?.trimKeyOnSave ?? false) ? trimmed : raw;
+    ext?.onPersonalKeySaved();
     _keyController.clear();
     if (mounted) setState(() => _editingKey = false);
   }

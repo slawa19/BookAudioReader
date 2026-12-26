@@ -663,7 +663,7 @@ class _TranslationSheetBodyState extends State<_TranslationSheetBody> {
     final ext = widget.extensions;
     if (ext != null) {
       if (!await ext.authorize(ServiceAction.translation, this)) return;
-      if (!mounted) return;
+      if (!mounted || _running) return;
     }
     final lang = _activeTargetLang();
     final seq = ++_actionSeq;
@@ -865,8 +865,13 @@ class _TranslationSheetBodyState extends State<_TranslationSheetBody> {
                         key: const Key('narration-source-translation'),
                         label: l10n.viewTranslation,
                         selected: source == NarrationSource.translation,
-                        onTap: () {
+                        onTap: () async {
                           if (source == NarrationSource.translation) return;
+                          final ext = widget.extensions;
+                          if (ext != null) {
+                            if (!await ext.authorize(ServiceAction.translation, this)) return;
+                            if (!mounted) return;
+                          }
                           widget.library.setBookNarrationSource(widget.book.id, NarrationSource.translation);
                           widget.onNarrationSourceChanged();
                         },
