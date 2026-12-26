@@ -32,8 +32,8 @@ void main() {
       expect(tester.getRect(find.byKey(const Key('player-close'))), close);
       expect(tester.getRect(find.byKey(const Key('to-reading-place'))), back);
       if (voiceName == 'Aoede') {
-        // Panel padding is 12 + 8 dp, with two 48 dp icons and an 8 dp gap between them.
-        expect(shortWidth, closeTo((411 - 20 - 104) * 0.55, 0.001));
+        // Panel padding is 12 + 8 dp, with two 48 dp icons and a 4 + 1 + 4 dp divider between them.
+        expect(shortWidth, closeTo((411 - 20 - 105) * 0.55, 0.001));
         expect(tester.getSize(chip).width, shortWidth);
       } else {
         final text = find.descendant(of: chip, matching: find.text(voiceName));

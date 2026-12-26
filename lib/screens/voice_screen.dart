@@ -5,6 +5,7 @@ import '../library/library.dart';
 import '../playback/voice_sample.dart';
 import '../tts/voices.dart';
 import 'common.dart';
+import 'screen_extensions.dart';
 import 'services.dart';
 
 /// Voice choice (FR-V1, FR-V2). With [book] — the book's own voice (the first row is "As in settings"),
@@ -33,6 +34,7 @@ class _VoiceScreenState extends State<VoiceScreen> {
 
   @override
   void dispose() {
+    s.extensions?.leave(this);
     s.sampler.stop();
     super.dispose();
   }
@@ -95,36 +97,42 @@ class _VoiceScreenState extends State<VoiceScreen> {
       body: SafeArea(
         top: false,
         child: ListenableBuilder(
-          listenable: Listenable.merge([s.library, s.settings, s.sampler]),
-          builder: (context, _) => RadioGroup<String>(
-            groupValue: _value,
-            onChanged: _select,
-            child: CustomScrollView(slivers: [
-              if (book != null)
-                SliverToBoxAdapter(
-                  child: Padding(
-                    padding: const EdgeInsets.fromLTRB(12, 4, 12, 0),
-                    child: _VoiceTile(
-                      value: _asSettings,
-                      selected: _value == _asSettings,
-                      title: l10n.voiceAsSettings,
-                      subtitle: l10n.voiceNow(s.settings.voice),
+          listenable: Listenable.merge([s.library, s.settings, s.sampler, ?s.extensions?.listenable]),
+          builder: (context, _) {
+            final ext = s.extensions;
+            final phrase = s.sampler.phraseFor(_language(context));
+            final probeText = (ext?.compactProbePhrase ?? false) ? phrase : l10n.probeNote(phrase);
+            return RadioGroup<String>(
+              groupValue: _value,
+              onChanged: _select,
+              child: CustomScrollView(slivers: [
+                if (ext?.buildVoiceTopNotice(context) case final notice?) SliverToBoxAdapter(child: notice),
+                if (book != null)
+                  SliverToBoxAdapter(
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(12, 4, 12, 0),
+                      child: _VoiceTile(
+                        value: _asSettings,
+                        selected: _value == _asSettings,
+                        title: l10n.voiceAsSettings,
+                        subtitle: l10n.voiceNow(s.settings.voice),
+                      ),
                     ),
                   ),
+                SliverToBoxAdapter(
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(24, 16, 24, 0),
+                    child: Text(probeText,
+                        style: theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant)),
+                  ),
                 ),
-              SliverToBoxAdapter(
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(24, 16, 24, 0),
-                  child: Text(l10n.probeNote(s.sampler.phraseFor(_language(context))),
-                      style: theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant)),
-                ),
-              ),
-              _header(context, l10n.female(female.length)),
-              _list(context, female),
-              _header(context, l10n.male(male.length)),
-              _list(context, male),
-            ]),
-          ),
+                _header(context, l10n.female(female.length)),
+                _list(context, female),
+                _header(context, l10n.male(male.length)),
+                _list(context, male),
+              ]),
+            );
+          },
         ),
       ),
     );
@@ -152,6 +160,9 @@ class _VoiceScreenState extends State<VoiceScreen> {
           itemBuilder: (context, i) {
             final v = voices[i];
             final sampling = s.sampler.voice == v.name ? s.sampler.state : SampleState.idle;
+            final customError = sampling == SampleState.failed
+                ? s.extensions?.formatVoiceError(context, s.sampler.errorMessage)
+                : null;
             return _VoiceTile(
               key: Key('voice-${v.name}'),
               value: v.name,
@@ -160,16 +171,27 @@ class _VoiceScreenState extends State<VoiceScreen> {
               subtitle: widget.book != null && _value == _asSettings && v.name == s.settings.voice
                   ? '${voiceCharacter(context.l10n, v.character)} · ${context.l10n.voiceAsSettings}'
                   : voiceCharacter(context.l10n, v.character),
-              error: sampling == SampleState.failed ? s.sampler.errorMessage : null,
+              error: sampling == SampleState.failed ? (customError?.message ?? s.sampler.errorMessage) : null,
+              showErrorDirectly: customError?.showDirectly ?? false,
               trailing: _ProbeButton(
                 key: Key('probe-${v.name}'),
                 compact: _compact(context),
                 state: sampling,
                 progress: s.sampler.progress,
-                onPressed: () => sampling == SampleState.loading || sampling == SampleState.playing
-                    ? s.sampler.stop()
-                    : s.sampler.play(VoiceProfile(voiceId: v.name, model: s.settings.modelId),
-                        bookLanguage: _language(context)),
+                onPressed: () async {
+                  if (sampling == SampleState.loading || sampling == SampleState.playing) {
+                    s.sampler.stop();
+                    return;
+                  }
+                  final language = _language(context);
+                  final profile = VoiceProfile(voiceId: v.name, model: s.settings.modelId);
+                  final ext = s.extensions;
+                  if (ext != null) {
+                    if (!await ext.authorize(ServiceAction.voiceSample, this)) return;
+                    if (!mounted) return;
+                  }
+                  s.sampler.play(profile, bookLanguage: language);
+                },
               ),
             );
           },
@@ -186,6 +208,7 @@ class _VoiceTile extends StatelessWidget {
     required this.subtitle,
     this.trailing,
     this.error,
+    this.showErrorDirectly = false,
   });
 
   final String value;
@@ -194,8 +217,9 @@ class _VoiceTile extends StatelessWidget {
   final String subtitle;
   final Widget? trailing;
 
-  /// A permanent probe error — Google's text as is.
+  /// A permanent probe error — provider text by default, or formatted by extensions.
   final String? error;
+  final bool showErrorDirectly;
 
   @override
   Widget build(BuildContext context) {
@@ -212,8 +236,13 @@ class _VoiceTile extends StatelessWidget {
           ? Text(subtitle, style: sub)
           : Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Text(subtitle, style: sub),
-              Text('${context.l10n.probeFailed}. ${context.l10n.google(error!)}',
-                  key: const Key('probe-error'), style: theme.textTheme.bodySmall?.copyWith(color: scheme.error)),
+              Text(
+                showErrorDirectly
+                    ? '${context.l10n.probeFailed}. ${error!}'
+                    : '${context.l10n.probeFailed}. ${context.l10n.google(error!)}',
+                key: const Key('probe-error'),
+                style: theme.textTheme.bodySmall?.copyWith(color: scheme.error),
+              ),
             ]),
       trailing: trailing,
       onTap: () => RadioGroup.maybeOf<String>(context)?.onChanged(value),

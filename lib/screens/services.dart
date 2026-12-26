@@ -11,6 +11,7 @@ import '../playback/voice_sample.dart';
 import '../translation/coordinator.dart';
 import '../translation/recap.dart';
 import 'reader_sheets.dart';
+import 'screen_extensions.dart';
 
 /// Everything the screens get from the assembly root (`app`): dependencies are passed into constructors (A§8).
 /// Deleting audio and books are [narration] commands (A§4): the screen does not assemble them from several calls.
@@ -27,6 +28,7 @@ class AppServices {
     required this.openUrl,
     required this.spentByMonth,
     required this.themePreviews,
+    this.extensions,
     this.openDemoStates,
     this.onFlush,
     this.openBook,
@@ -41,6 +43,9 @@ class AppServices {
 
   /// Theme colors for the preview in "Text appearance": the palettes live in `app`.
   final Map<ThemeChoice, ThemePreview> themePreviews;
+
+  /// Optional screen extension hooks provided by an embedding shell.
+  final ScreenExtensions? extensions;
 
   final Library library;
   final AppSettings settings;
