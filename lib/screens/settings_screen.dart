@@ -38,6 +38,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   void initState() {
     super.initState();
     _editingKey = widget.focusKey;
+    s.extensions?.onOpenSettings(focusKey: widget.focusKey);
     // Left the field (a tap elsewhere, another item) — a non-empty key is saved (gesture review decision E, FR-P7).
     _keyFocus.addListener(() {
       if (!_keyFocus.hasFocus) _keepTypedKey();
@@ -55,9 +56,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   Future<void> _chooseModel() async {
+    final current = TtsModel.byId(s.settings.modelId);
     final picked = await showScrollableSheet<TtsModel>(
       context,
-      (context) => _ModelSheet(current: TtsModel.byId(s.settings.modelId), tariffs: s.tariffs),
+      (context) => s.extensions?.buildModelSheet(context, current) ?? _ModelSheet(current: current, tariffs: s.tariffs),
     );
     // A touch on the already selected model changes nothing and does not restart the session (rule j).
     if (picked != null && picked.id != s.settings.modelId) {
@@ -166,7 +168,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   void _saveKey() {
     // Only the explicit delete action removes a saved key.
-    if (_keyController.text.trim().isNotEmpty) s.settings.apiKey = _keyController.text;
+    final ext = s.extensions;
+    final raw = _keyController.text;
+    final trimmed = raw.trim();
+    if (ext != null && !ext.validatePersonalKey(context, trimmed)) return;
+    if (trimmed.isNotEmpty) {
+      s.settings.apiKey = (ext?.trimKeyOnSave ?? false) ? trimmed : raw;
+      ext?.onPersonalKeySaved();
+    }
     _keyController.clear();
     setState(() => _editingKey = false);
   }
@@ -174,6 +183,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   /// Entered in the field but not confirmed by the button: on leaving the field or the screen a non-empty value is
   /// saved, an empty one does not touch the key (gesture review decision E, FR-P7).
   void _keepTypedKey() {
+    if (!(s.extensions?.autoSaveKeyOnBlur ?? true)) return;
     if (_keyController.text.trim().isEmpty) return;
     s.settings.apiKey = _keyController.text;
     _keyController.clear();
@@ -199,10 +209,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
       body: SafeArea(
         top: false,
         child: ListenableBuilder(
-          listenable: Listenable.merge([s.settings, s.audio]),
+          listenable: Listenable.merge([s.settings, s.audio, ?s.extensions?.listenable]),
           builder: (context, _) {
             final settings = s.settings;
-            final showKeyField = !settings.hasApiKey || _editingKey;
+            final ext = s.extensions;
+            final showKeySection = ext?.showPersonalKeySection ?? true;
+            final showSpentSection = ext?.showSpentSection ?? true;
+            final hasKey = ext?.hasPersonalKeyOverride ?? settings.hasApiKey;
+            final showKeyField = !hasKey || _editingKey;
+            final topWidget = ext?.buildSettingsTop(context);
+            final bottomWidget = ext?.buildSettingsBottom(context);
             final voice = voiceByName(settings.voice);
             final model = TtsModel.byId(settings.modelId);
             final spent = s.spentByMonth();
@@ -211,7 +227,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 : interfaceLanguages(l10n).firstWhere((e) => e.$1 == settings.language, orElse: () => ('', l10n.asSystem)).$2;
             final translationLanguageName = translationLanguageLabel(l10n, settings.translationLanguage);
             return CustomScrollView(slivers: [
-              SliverAppBar.large(title: Text(l10n.settings)),
+              if (ext?.useCompactSettingsAppBar ?? false)
+                SliverAppBar(pinned: true, title: Text(l10n.settings))
+              else
+                SliverAppBar.large(title: Text(l10n.settings)),
               SliverPadding(
                 padding: const EdgeInsets.fromLTRB(16, 0, 16, 32),
                 sliver: SliverList.list(children: [
@@ -221,7 +240,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
                       child: Text(l10n.fakeVoice, style: theme.textTheme.titleSmall),
                     ),
-                  if (!settings.hasApiKey)
+                  if (topWidget != null) ...[
+                    topWidget,
+                    const SizedBox(height: 12),
+                  ],
+                  if (showKeySection && topWidget == null && !hasKey)
                     Container(
                       key: const Key('need-key'),
                       margin: const EdgeInsets.only(bottom: 12),
@@ -236,63 +259,69 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         ),
                       ]),
                     ),
-                  _Group(children: [
-                    if (showKeyField)
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
-                        child: TextField(
-                          key: const Key('key-field'),
-                          controller: _keyController,
-                          focusNode: _keyFocus,
-                          autofocus: widget.focusKey || _editingKey,
-                          obscureText: true,
-                          decoration: InputDecoration(
-                            labelText: l10n.geminiKey,
-                            hintText: l10n.pasteKey,
-                            prefixIcon: const Icon(Icons.key_rounded),
-                            suffixIcon: Padding(
-                              padding: const EdgeInsets.only(right: 4),
-                              child: TextButton(
-                                onPressed: () async {
-                                  final data = await Clipboard.getData(Clipboard.kTextPlain);
-                                  if (data?.text != null) _keyController.text = data!.text!;
-                                  if (_keyController.text.isNotEmpty) _saveKey();
-                                },
-                                child: Text(l10n.paste),
+                  if (showKeySection) ...[
+                    _Group(children: [
+                      if (showKeyField)
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+                          child: LayoutBuilder(builder: (context, c) {
+                            final hidePrefix = c.maxWidth / MediaQuery.textScalerOf(context).scale(1) < 280;
+                            return TextField(
+                              key: const Key('key-field'),
+                              controller: _keyController,
+                              focusNode: _keyFocus,
+                              autofocus: widget.focusKey || _editingKey,
+                              obscureText: true,
+                              decoration: InputDecoration(
+                                labelText: l10n.geminiKey,
+                                hintText: l10n.pasteKey,
+                                prefixIcon: hidePrefix ? null : const Icon(Icons.key_rounded),
+                                suffixIcon: Padding(
+                                  padding: const EdgeInsets.only(right: 4),
+                                  child: TextButton(
+                                    onPressed: () async {
+                                      final data = await Clipboard.getData(Clipboard.kTextPlain);
+                                      if (data?.text != null) _keyController.text = data!.text!;
+                                      if (_keyController.text.isNotEmpty) _saveKey();
+                                    },
+                                    child: Text(l10n.paste),
+                                  ),
+                                ),
                               ),
+                              onSubmitted: (_) => _saveKey(),
+                            );
+                          }),
+                        )
+                      else
+                        ListTile(
+                          leading: const Icon(Icons.key_rounded),
+                          title: Text(l10n.geminiKey),
+                          subtitle: Text('•••• ${settings.apiKeyTail}'),
+                          trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+                            IconButton(
+                              key: const Key('key-change'),
+                              tooltip: l10n.change,
+                              icon: const Icon(Icons.edit_outlined),
+                              onPressed: _deletingKey ? null : () => setState(() => _editingKey = true),
                             ),
-                          ),
-                          onSubmitted: (_) => _saveKey(),
+                            IconButton(
+                              key: const Key('key-delete'),
+                              tooltip: l10n.delete,
+                              style: IconButton.styleFrom(minimumSize: const Size.square(48)),
+                              icon: Icon(Icons.delete_outline_rounded, color: scheme.error),
+                              onPressed: _deletingKey ? null : _deleteKey,
+                            ),
+                          ]),
                         ),
-                      )
-                    else
+                      if (showKeyField) ?ext?.buildKeyFieldSaveAction(context, _saveKey),
                       ListTile(
-                        leading: const Icon(Icons.key_rounded),
-                        title: Text(l10n.geminiKey),
-                        subtitle: Text('•••• ${settings.apiKeyTail}'),
-                        trailing: Row(mainAxisSize: MainAxisSize.min, children: [
-                          IconButton(
-                            key: const Key('key-change'),
-                            tooltip: l10n.change,
-                            icon: const Icon(Icons.edit_outlined),
-                            onPressed: _deletingKey ? null : () => setState(() => _editingKey = true),
-                          ),
-                          IconButton(
-                            key: const Key('key-delete'),
-                            tooltip: l10n.delete,
-                            style: IconButton.styleFrom(minimumSize: const Size.square(48)),
-                            icon: const Icon(Icons.delete_outline_rounded),
-                            onPressed: _deletingKey ? null : _deleteKey,
-                          ),
-                        ]),
+                        leading: const Icon(Icons.open_in_new_rounded),
+                        title: Text(l10n.whereKey, style: TextStyle(color: scheme.primary)),
+                        onTap: () => s.openUrl(context, keyUrl),
                       ),
-                    ListTile(
-                      leading: const Icon(Icons.open_in_new_rounded),
-                      title: Text(l10n.whereKey, style: TextStyle(color: scheme.primary)),
-                      onTap: () => s.openUrl(context, keyUrl),
-                    ),
-                  ]),
-                  const SizedBox(height: 12),
+                    ]),
+                    const SizedBox(height: 12),
+                  ],
                   _Group(children: [
                     ListTile(
                       key: const Key('settings-voice'),
@@ -307,7 +336,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       key: const Key('settings-model'),
                       leading: const Icon(Icons.graphic_eq_rounded),
                       title: Text(l10n.model),
-                      subtitle: Text('${model.label} · ${l10n.perHour(s.tariffs.dollarsPerHour(model))}'),
+                      subtitle: Text(
+                        ext?.formatModelSubtitle(context, model) ??
+                            '${model.label} · ${l10n.perHour(s.tariffs.dollarsPerHour(model))}',
+                      ),
                       trailing: const Icon(Icons.chevron_right_rounded),
                       onTap: _chooseModel,
                     ),
@@ -328,28 +360,30 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       onTap: _chooseTranslationLanguage,
                     ),
                   ]),
-                  const SizedBox(height: 12),
-                  _Group(children: [
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
-                      child: Text(l10n.spent, style: theme.textTheme.titleSmall?.copyWith(color: scheme.primary)),
-                    ),
-                    for (var i = 0; i < spent.length; i++)
+                  if (showSpentSection) ...[
+                    const SizedBox(height: 12),
+                    _Group(children: [
                       Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                        child: Row(children: [
-                          Expanded(
-                            child: Text(monthName(l10n, spent[i].month),
-                                style: theme.textTheme.bodyLarge
-                                    ?.copyWith(color: i == 0 ? scheme.onSurface : scheme.onSurfaceVariant)),
-                          ),
-                          Text(l10n.money(spent[i].dollars),
-                              style: (i == 0 ? theme.textTheme.titleMedium : theme.textTheme.bodyLarge)
-                                  ?.copyWith(color: i == 0 ? scheme.onSurface : scheme.onSurfaceVariant)),
-                        ]),
+                        padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
+                        child: Text(l10n.spent, style: theme.textTheme.titleSmall?.copyWith(color: scheme.primary)),
                       ),
-                    const SizedBox(height: 8),
-                  ]),
+                      for (var i = 0; i < spent.length; i++)
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                          child: Row(children: [
+                            Expanded(
+                              child: Text(monthName(l10n, spent[i].month),
+                                  style: theme.textTheme.bodyLarge
+                                      ?.copyWith(color: i == 0 ? scheme.onSurface : scheme.onSurfaceVariant)),
+                            ),
+                            Text(l10n.money(spent[i].dollars),
+                                style: (i == 0 ? theme.textTheme.titleMedium : theme.textTheme.bodyLarge)
+                                    ?.copyWith(color: i == 0 ? scheme.onSurface : scheme.onSurfaceVariant)),
+                          ]),
+                        ),
+                      const SizedBox(height: 8),
+                    ]),
+                  ],
                   const SizedBox(height: 12),
                   _Group(children: [
                     LayoutBuilder(builder: (context, c) {
@@ -386,6 +420,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       style: theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
                     ),
                   ),
+                  if (bottomWidget != null) ...[
+                    const SizedBox(height: 12),
+                    bottomWidget,
+                  ],
                 ]),
               ),
             ]);

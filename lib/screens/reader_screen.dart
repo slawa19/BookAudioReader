@@ -20,6 +20,7 @@ import 'common.dart';
 import 'player_panel.dart';
 import 'quote_builder_screen.dart';
 import 'reader_sheets.dart';
+import 'screen_extensions.dart';
 import 'services.dart';
 import 'settings_screen.dart';
 import 'toc_screen.dart';
@@ -97,6 +98,9 @@ class ReaderScreenState extends State<ReaderScreen> {
   /// Error messages and the download are measured by content; the controls have a constant height.
   double? _messageBody;
 
+  /// Cached stable listenable returned by `s.extensions?.listenable` so add/remove always pair cleanly.
+  Listenable? _extListenable;
+
   // Page transitions. Each transition gets a number; the completion of an old transition does not touch the flags
   // of the new one. Dragging with a finger immediately cancels the automatic transition (review item 13).
   int _navOp = 0;
@@ -166,6 +170,8 @@ class ReaderScreenState extends State<ReaderScreen> {
     s.downloads.addListener(_rebuild);
     s.settings.addListener(_rebuild);
     s.library.addListener(_rebuild);
+    _extListenable = s.extensions?.listenable;
+    _extListenable?.addListener(_rebuild);
     _translationSub = s.translator?.onChapterUpdated.listen((e) {
       if (!mounted || e.bookId != book.id || e.targetLang != _effectiveTargetLang()) return;
       if (e.invalidated) {
@@ -381,6 +387,8 @@ class ReaderScreenState extends State<ReaderScreen> {
 
   @override
   void dispose() {
+    s.extensions?.cancelPending();
+    _extListenable?.removeListener(_rebuild);
     narration.removeListener(_onNarration);
     s.downloads.removeListener(_rebuild);
     s.settings.removeListener(_rebuild);
@@ -1034,6 +1042,19 @@ class ReaderScreenState extends State<ReaderScreen> {
   void _onNarration() {
     if (!mounted) return;
     final state = narration.state;
+    if (narration.bookId == book.id &&
+        state == NarrationState.stopped &&
+        (s.extensions?.isCancelledPlaybackError(narration.error) ?? false)) {
+      scheduleMicrotask(() {
+        if (mounted &&
+            _mine &&
+            narration.state == NarrationState.stopped &&
+            (s.extensions?.isCancelledPlaybackError(narration.error) ?? false)) {
+          _closeNarration();
+        }
+      });
+      return;
+    }
     final previousAt = _lastSounding;
     final at = soundingPosition;
     _lastSounding = at;
@@ -1135,6 +1156,7 @@ class ReaderScreenState extends State<ReaderScreen> {
       _afterLayer(
         showNoteSheet(
           context,
+          extensions: s.extensions,
           book: book,
           noteId: hit.noteId!,
           style: _style,
@@ -1392,7 +1414,7 @@ class ReaderScreenState extends State<ReaderScreen> {
   }
 
   bool _requireKey() {
-    if (s.settings.hasApiKey) return true;
+    if ((s.extensions?.bypassesPersonalKeyGate ?? false) || s.settings.hasApiKey) return true;
     // No key: "Listen" leads to the settings, to the key field (FR-P7).
     _push<void>(SettingsScreen(services: s, focusKey: true));
     return false;
@@ -1400,7 +1422,7 @@ class ReaderScreenState extends State<ReaderScreen> {
 
   /// "Listen" (FR-P3): the screen only reports the visible page, the controller chooses the place. Following is turned
   /// on at once: the "To reading place" button cannot exist after the start.
-  void listen() {
+  void listen() async {
     if (!_requireKey()) return;
     final viewMode = s.library.bookViewMode(book.id);
     final PageRange page;
@@ -1429,13 +1451,23 @@ class ReaderScreenState extends State<ReaderScreen> {
               offsetInTranslation: false,
             );
     }
+    final ext = s.extensions;
+    if (ext != null) {
+      if (!await ext.authorize(ServiceAction.narration, this)) return;
+      if (!mounted) return;
+    }
     _following = true;
     narration.listen(book, page);
     _setPanels(false);
   }
 
-  void readFrom(int block) {
+  void readFrom(int block) async {
     if (!_requireKey()) return;
+    final ext = s.extensions;
+    if (ext != null) {
+      if (!await ext.authorize(ServiceAction.narration, this)) return;
+      if (!mounted) return;
+    }
     setState(() {
       _selectedBlock = null;
       _quoteSelection = null;
@@ -1449,7 +1481,14 @@ class ReaderScreenState extends State<ReaderScreen> {
   // "Listen" from a pause and from the error panel, "back", "forward" — controller commands; following is turned on by
   // its counter of explicit commands (_onNarration), the same for the screen, the notification and the headset (rule a,
   // A§5).
-  void _play() => narration.resume();
+  void _play() async {
+    final ext = s.extensions;
+    if (ext != null) {
+      if (!await ext.authorize(ServiceAction.narration, this)) return;
+      if (!mounted) return;
+    }
+    narration.resume();
+  }
   void _previous() => narration.previous();
   void _next() => narration.next();
 
@@ -1469,14 +1508,20 @@ class ReaderScreenState extends State<ReaderScreen> {
 
   Future<void> _openContents() async {
     var openRecap = false;
+    var listenNow = false;
     final chapter = await _push<int>(TocScreen(
       services: s,
       book: book,
       current: _current.chapter,
       onOpenRecap: () => openRecap = true,
+      onListenNow: () => listenNow = true,
     ));
     if (!mounted) return;
     if (openRecap) return _openRecapSheet();
+    if (listenNow) {
+      listen();
+      return;
+    }
     if (chapter == null) return;
     // The new _Slide are hidden at once: the pop result arrives before the first return frame.
     _panelsVersion++;
@@ -1507,6 +1552,7 @@ class ReaderScreenState extends State<ReaderScreen> {
     await _afterLayer(
       showTranslationSheet(
         context,
+        extensions: s.extensions,
         book: book,
         chapterIndex: _current.chapter,
         library: s.library,
@@ -1550,6 +1596,7 @@ class ReaderScreenState extends State<ReaderScreen> {
     await _afterLayer(
       showRecapSheet(
         context,
+        extensions: s.extensions,
         book: book,
         currentBlock: boundaryBlock,
         currentOffset: boundaryOffset,
@@ -1586,7 +1633,8 @@ class ReaderScreenState extends State<ReaderScreen> {
             : narration.stopReason == StopReason.error
                 ? 'error'
                 : 'end';
-    final signature = (playerKind, downloading);
+    final hasTopStrip = _mine && narration.state != NarrationState.stopped && (s.extensions?.hasPlayerTopStrip ?? false);
+    final signature = (playerKind, downloading, hasTopStrip);
     if (signature != _layerSignature) {
       _layerSignature = signature;
       _messageBody = null;
@@ -1609,12 +1657,17 @@ class ReaderScreenState extends State<ReaderScreen> {
       },
       child: AbsorbPointer(
         absorbing: _guarded,
-        child: _scaffold(context, downloadLine, downloading: downloading),
+        child: _scaffold(context, downloadLine, downloading: downloading, hasTopStrip: hasTopStrip),
       ),
     );
   }
 
-  Widget _scaffold(BuildContext context, DownloadLine? downloadLine, {required bool downloading}) {
+  Widget _scaffold(
+    BuildContext context,
+    DownloadLine? downloadLine, {
+    required bool downloading,
+    required bool hasTopStrip,
+  }) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final l10n = context.l10n;
@@ -1631,10 +1684,15 @@ class ReaderScreenState extends State<ReaderScreen> {
         final area = Size(c.maxWidth, c.maxHeight);
         final playerVisible = _mine;
         // The page ends above everything that is permanently occupied at the bottom: the player panel (together with
-        // its download row and "To reading place") or the download row and the book fraction.
+        // its top strip, download row and "To reading place") or the download row and the book fraction.
+        final textScale = MediaQuery.textScalerOf(context).scale(1).clamp(1.0, 2.0);
+        final fallbackHeight = PlayerPanel.controlsHeight +
+            (hasTopStrip ? PlayerPanel.topStripFallbackHeight * textScale : 0) +
+            (downloading ? PlayerPanel.downloadLineFallbackHeight * textScale : 0) +
+            _bottomInset;
+        final useMeasured = narration.state == NarrationState.stopped || downloading || hasTopStrip;
         final reserved = playerVisible
-            ? ((narration.state == NarrationState.stopped || downloading ? _messageBody : null) ??
-                PlayerPanel.controlsHeight + _bottomInset) + 16
+            ? ((useMeasured ? _messageBody : null) ?? fallbackHeight) + 16
             : _bottomInset + (downloading ? 104 : 44);
         _pad = EdgeInsets.fromLTRB(24, _topInset + 28, 24, reserved);
         _column = Size(area.width - _pad.horizontal, math.max(_style.lineHeight * 3, area.height - _pad.vertical));
@@ -1760,7 +1818,8 @@ class ReaderScreenState extends State<ReaderScreen> {
                               child: Text(
                                 (_translationError == null
                                         ? null
-                                        : translationErrorText(l10n, _translationError!)) ??
+                                        : (s.extensions?.formatTranslationError(context, _translationError!) ??
+                                            translationErrorText(l10n, _translationError!))) ??
                                     l10n.translatingProgress,
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
@@ -1848,12 +1907,21 @@ class ReaderScreenState extends State<ReaderScreen> {
                   onVoice: _openVoice,
                   onSpeed: () => _afterLayer(showSpeedSheet(context, s.settings, narration)),
                   onSleep: () => _afterLayer(showSleepSheet(context, narration)),
-                  onTopUp: () => s.openUrl(context, billingUrl),
+                  onTopUp: () {
+                    void fallback() => s.openUrl(context, billingUrl);
+                    final ext = s.extensions;
+                    if (ext != null) {
+                      ext.onPlayerTopUp(context, fallback);
+                    } else {
+                      fallback();
+                    }
+                  },
                   onChooseModel: () => _push<void>(SettingsScreen(services: s, openModel: true)),
                   onChangeKey: _changeKey,
                   onPlay: _play,
                   onPrevious: _previous,
                   onNext: _next,
+                  extensions: s.extensions,
                   onQuote: s.quoteAudio == null || narration.block == null
                       ? null
                       : () {

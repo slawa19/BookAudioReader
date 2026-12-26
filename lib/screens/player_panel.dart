@@ -6,6 +6,7 @@ import '../library/settings.dart';
 import '../playback/narration.dart';
 import '../tts/voices.dart';
 import 'common.dart';
+import 'screen_extensions.dart';
 
 /// The player panel at the bottom of the reading screen (FR-P1, FR-P5–P8, FR-D1). States without audio are named in
 /// words right in the panel (FR-P6) — without pop-ups. The chapter title is not repeated here: it is in the reading
@@ -29,6 +30,7 @@ class PlayerPanel extends StatelessWidget {
     required this.onPrevious,
     required this.onNext,
     this.onQuote,
+    this.extensions,
     this.header,
     this.download,
     required this.bottomInset,
@@ -37,6 +39,10 @@ class PlayerPanel extends StatelessWidget {
 
   /// The constant control body without the system inset: 8 + 52 + 4 + 76 + 10.
   static const controlsHeight = 150.0;
+
+  /// Fallback reservation heights on the first frame before [MeasureSize] settles.
+  static const topStripFallbackHeight = 56.0;
+  static const downloadLineFallbackHeight = 44.0;
 
   final NarrationController narration;
   final AppSettings settings;
@@ -61,6 +67,9 @@ class PlayerPanel extends StatelessWidget {
   final VoidCallback onNext;
   final VoidCallback? onQuote;
 
+  /// Optional screen extension hooks provided by an embedding shell.
+  final ScreenExtensions? extensions;
+
   /// The book slider when the reading panels are shown (FR-R5: available during listening too).
   final Widget? header;
 
@@ -80,17 +89,23 @@ class PlayerPanel extends StatelessWidget {
     final Widget content;
     if (state == NarrationState.stopped && narration.stopReason == StopReason.error && narration.error != null) {
       final error = narration.error!;
-      content = _ErrorContent(
-        error: error,
-        // The model on which the error happened is unavailable, not the one selected in settings afterwards (review
-        // item 11).
-        modelLabel: TtsModel.byId(error.modelId ?? settings.modelId).label,
-        onClose: onClose,
-        onListen: onPlay,
-        onTopUp: onTopUp,
-        onChooseModel: onChooseModel,
-        onChangeKey: onChangeKey,
-      );
+      content = extensions?.buildPlayerError(
+            context,
+            error,
+            onClose: onClose,
+            onPlay: onPlay,
+          ) ??
+          _ErrorContent(
+            error: error,
+            // The model on which the error happened is unavailable, not the one selected in settings afterwards (review
+            // item 11).
+            modelLabel: TtsModel.byId(error.modelId ?? settings.modelId).label,
+            onClose: onClose,
+            onListen: onPlay,
+            onTopUp: onTopUp,
+            onChooseModel: onChooseModel,
+            onChangeKey: onChangeKey,
+          );
     } else if (state == NarrationState.stopped) {
       // "Book finished" — only "Close": neither "back/forward" nor "Listen" (rule i).
       content = _MessageContent(
@@ -111,9 +126,13 @@ class PlayerPanel extends StatelessWidget {
         onQuote: onQuote,
       );
     }
+    final wantTopStrip = state != NarrationState.stopped && (extensions?.hasPlayerTopStrip ?? false);
+    final topStrip = wantTopStrip ? extensions!.buildPlayerTopStrip(context, onTopUp) : null;
+    assert(!wantTopStrip || topStrip != null, 'hasPlayerTopStrip is true but buildPlayerTopStrip returned null');
     final body = Padding(
       padding: EdgeInsets.fromLTRB(12, 8, 8, bottom + 10),
       child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        if (topStrip != null) Padding(padding: const EdgeInsets.fromLTRB(4, 0, 4, 8), child: topStrip),
         if (download != null) Padding(padding: const EdgeInsets.fromLTRB(4, 0, 4, 8), child: download),
         content,
       ]),
@@ -133,7 +152,7 @@ class PlayerPanel extends StatelessWidget {
             Padding(padding: const EdgeInsets.only(top: 10), child: header!),
             Divider(indent: 24, endIndent: 24, color: scheme.outlineVariant),
           ],
-          if ((state == NarrationState.stopped || download != null) && onMessageHeight != null)
+          if ((state == NarrationState.stopped || download != null || topStrip != null) && onMessageHeight != null)
             MeasureSize(onChange: (s) => onMessageHeight!(s.height), child: body)
           else
             body,
@@ -193,11 +212,12 @@ class _Controls extends StatelessWidget {
         SizedBox(
           height: 52,
           child: LayoutBuilder(builder: (context, constraints) {
-            // The place for both icons is constant. The state yields width to the voice, but not to the buttons.
-            final voiceWidth = math.min(180.0, (constraints.maxWidth - 104) * 0.55);
+            // The place for both icons and the 1dp divider is constant. The state yields width to the voice, not the buttons.
+            final voiceWidth = math.min(180.0, (constraints.maxWidth - 105) * 0.55);
+            final showQuote = following && onQuote != null && narration.block != null;
             return Row(children: [
               ConstrainedBox(
-                constraints: BoxConstraints(minWidth: voiceWidth, maxWidth: constraints.maxWidth - 104),
+                constraints: BoxConstraints(minWidth: voiceWidth, maxWidth: constraints.maxWidth - 105),
                 child: VoiceChip(
                   key: const Key('voice-chip'), voiceName: voiceName, onPressed: onVoice)),
               Expanded(child: busy ? Tooltip(
@@ -211,7 +231,7 @@ class _Controls extends StatelessWidget {
                 ),
               ) : const SizedBox()),
               SizedBox(width: 48, height: 48, child: following
-                  ? (onQuote != null && narration.block != null
+                  ? (showQuote
                       ? IconButton(
                           key: const Key('player-quote-btn'),
                           tooltip: l10n.audioQuote,
@@ -225,7 +245,12 @@ class _Controls extends StatelessWidget {
                       icon: const Icon(Icons.my_location_rounded),
                       onPressed: onBackToReading,
                     )),
-              const SizedBox(width: 8),
+              const SizedBox(width: 4),
+              if (!following || showQuote)
+                Container(width: 1, height: 24, color: scheme.outlineVariant)
+              else
+                const SizedBox(width: 1),
+              const SizedBox(width: 4),
               SizedBox(width: 48, height: 48, child: IconButton(
                 key: const Key('player-close'), tooltip: l10n.close,
                 icon: const Icon(Icons.close_rounded), onPressed: onClose)),
@@ -233,67 +258,72 @@ class _Controls extends StatelessWidget {
           }),
         ),
         const SizedBox(height: 4),
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            SizedBox(
-              width: 64,
-              height: 48,
-              child: TextButton(
-                key: const Key('speed'),
-                style: TextButton.styleFrom(padding: EdgeInsets.zero, foregroundColor: scheme.onSurface),
-                onPressed: onSpeed,
-                child: FittedBox(child: Text(l10n.speedValue(narration.speed), style: theme.textTheme.titleSmall)),
+        LayoutBuilder(builder: (context, constraints) {
+          final compact = constraints.maxWidth < 312;
+          final sideWidth = compact ? 52.0 : 64.0;
+          return Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              SizedBox(
+                width: sideWidth,
+                height: 48,
+                child: TextButton(
+                  key: const Key('speed'),
+                  style: TextButton.styleFrom(padding: EdgeInsets.zero, foregroundColor: scheme.onSurface),
+                  onPressed: onSpeed,
+                  child: FittedBox(child: Text(l10n.speedValue(narration.speed), style: theme.textTheme.titleSmall)),
+                ),
               ),
-            ),
-            IconButton(
-              key: const Key('previous'),
-              tooltip: l10n.previous,
-              iconSize: 30,
-              onPressed: onPrevious,
-              icon: const Icon(Icons.skip_previous_rounded),
-            ),
-            _PlayButton(
-              playing: wantsToPlay,
-              label: wantsToPlay ? l10n.pause : l10n.listen,
-              onPressed: wantsToPlay ? narration.pause : onPlay,
-            ),
-            IconButton(
-              key: const Key('next'),
-              tooltip: l10n.next,
-              iconSize: 30,
-              onPressed: onNext,
-              icon: const Icon(Icons.skip_next_rounded),
-            ),
-            SizedBox(
-              width: 64,
-              child: InkResponse(
-                key: const Key('sleep'),
-                radius: 28,
-                onTap: onSleep,
-                child: Semantics(
-                  button: true,
-                  label: l10n.sleepTimer,
-                  child: SizedBox(
-                    height: 48,
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Icon(sleep == null ? Icons.bedtime_outlined : Icons.bedtime_rounded,
-                            color: sleep == null ? scheme.onSurface : scheme.primary),
-                        if (sleepLabel != null)
-                          FittedBox(
-                            child: Text(sleepLabel,
-                                style: theme.textTheme.labelSmall?.copyWith(color: scheme.primary, height: 1.2)),
-                          ),
-                      ],
+              IconButton(
+                key: const Key('previous'),
+                tooltip: l10n.previous,
+                iconSize: 30,
+                onPressed: onPrevious,
+                icon: const Icon(Icons.skip_previous_rounded),
+              ),
+              _PlayButton(
+                playing: wantsToPlay,
+                compact: compact,
+                label: wantsToPlay ? l10n.pause : l10n.listen,
+                onPressed: wantsToPlay ? narration.pause : onPlay,
+              ),
+              IconButton(
+                key: const Key('next'),
+                tooltip: l10n.next,
+                iconSize: 30,
+                onPressed: onNext,
+                icon: const Icon(Icons.skip_next_rounded),
+              ),
+              SizedBox(
+                width: sideWidth,
+                child: InkResponse(
+                  key: const Key('sleep'),
+                  radius: 28,
+                  onTap: onSleep,
+                  child: Semantics(
+                    button: true,
+                    label: l10n.sleepTimer,
+                    child: SizedBox(
+                      height: 48,
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Icon(sleep == null ? Icons.bedtime_outlined : Icons.bedtime_rounded,
+                              color: sleep == null ? scheme.onSurface : scheme.primary),
+                          if (sleepLabel != null)
+                            FittedBox(
+                              child: Text(sleepLabel,
+                                  style: theme.textTheme.labelSmall?.copyWith(color: scheme.primary, height: 1.2)),
+                            ),
+                        ],
+                      ),
                     ),
                   ),
                 ),
               ),
-            ),
-          ],
-        ),
+            ],
+          );
+        }),
       ],
     );
   }
@@ -301,15 +331,23 @@ class _Controls extends StatelessWidget {
 
 /// The large central button. While audio plays, the circle becomes a rounded square (Material 3 Expressive).
 class _PlayButton extends StatelessWidget {
-  const _PlayButton({required this.playing, required this.label, required this.onPressed});
+  const _PlayButton({
+    required this.playing,
+    required this.label,
+    required this.onPressed,
+    this.compact = false,
+  });
 
   final bool playing;
   final String label;
   final VoidCallback onPressed;
+  final bool compact;
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final side = compact ? 64.0 : 76.0;
+    final radius = playing ? (compact ? 20.0 : 24.0) : side / 2;
     return Semantics(
       button: true,
       label: label,
@@ -317,16 +355,16 @@ class _PlayButton extends StatelessWidget {
         key: const Key('play-pause'),
         duration: const Duration(milliseconds: 240),
         curve: Curves.easeOutCubic,
-        width: 76,
-        height: 76,
+        width: side,
+        height: side,
         decoration: BoxDecoration(
           color: scheme.primary,
-          borderRadius: BorderRadius.circular(playing ? 24 : 38),
+          borderRadius: BorderRadius.circular(radius),
         ),
         child: Material(
           type: MaterialType.transparency,
           child: InkWell(
-            customBorder: RoundedRectangleBorder(borderRadius: BorderRadius.circular(playing ? 24 : 38)),
+            customBorder: RoundedRectangleBorder(borderRadius: BorderRadius.circular(radius)),
             onTap: onPressed,
             child: Icon(playing ? Icons.pause_rounded : Icons.play_arrow_rounded, size: 40, color: scheme.onPrimary),
           ),

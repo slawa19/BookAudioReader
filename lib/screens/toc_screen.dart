@@ -9,12 +9,20 @@ import 'services.dart';
 /// The table of contents (FR-R4) and "Download chapter" for the current chapter (FR-D2, A§6.7). Returns the chosen
 /// chapter.
 class TocScreen extends StatefulWidget {
-  const TocScreen({super.key, required this.services, required this.book, required this.current, this.onOpenRecap});
+  const TocScreen({
+    super.key,
+    required this.services,
+    required this.book,
+    required this.current,
+    this.onOpenRecap,
+    this.onListenNow,
+  });
 
   final AppServices services;
   final Book book;
   final int current;
   final VoidCallback? onOpenRecap;
+  final VoidCallback? onListenNow;
 
   @override
   State<TocScreen> createState() => _TocScreenState();
@@ -30,6 +38,12 @@ class _TocScreenState extends State<TocScreen> {
       final ctx = _currentKey.currentContext;
       if (ctx != null) Scrollable.ensureVisible(ctx, alignment: 0.3);
     });
+  }
+
+  @override
+  void dispose() {
+    widget.services.extensions?.leave(this);
+    super.dispose();
   }
 
   @override
@@ -54,7 +68,12 @@ class _TocScreenState extends State<TocScreen> {
       body: SafeArea(
         top: false,
         child: ListenableBuilder(
-          listenable: Listenable.merge([downloads, widget.services.settings, widget.services.library]),
+          listenable: Listenable.merge([
+            downloads,
+            widget.services.settings,
+            widget.services.library,
+            ?widget.services.extensions?.listenable,
+          ]),
           builder: (context, _) {
             // Readiness and the estimate are for the book's effective voice profile (FR-D2, rule g).
             final profile = downloads.profileFor(book.id);
@@ -94,7 +113,14 @@ class _TocScreenState extends State<TocScreen> {
                       onTap: () => Navigator.pop(context, i),
                     ),
                     if (blockAt(i) != null)
-                      _DownloadBlock(services: widget.services, book: book, chapter: i, profile: profile)
+                      _DownloadBlock(
+                        services: widget.services,
+                        book: book,
+                        chapter: i,
+                        profile: profile,
+                        origin: this,
+                        onListenNow: widget.onListenNow,
+                      )
                     else if (i == widget.current)
                       const SizedBox(height: 4),
                   ],
@@ -126,6 +152,20 @@ class _ChapterTile extends StatelessWidget {
     // On the selected row's highlight — the primary text color: the secondary one on `hl` in sepia gives 4.2 (review
     // item 17).
     final markColor = current ? scheme.onSurface : scheme.onSurfaceVariant;
+    final narrow = MediaQuery.sizeOf(context).width / MediaQuery.textScalerOf(context).scale(1) < 340;
+    final mark = voiced
+        ? Row(key: const Key('voiced-mark'), mainAxisSize: MainAxisSize.min, children: [
+            Icon(Icons.download_done_rounded, size: 18, color: markColor),
+            const SizedBox(width: 4),
+            Flexible(
+              child: Text(
+                context.l10n.voiced,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.labelMedium?.copyWith(color: markColor),
+              ),
+            ),
+          ])
+        : null;
     return Padding(
       padding: EdgeInsets.only(left: (chapter.level - 1) * 24.0, top: top ? 6 : 0),
       child: ListTile(
@@ -139,13 +179,8 @@ class _ChapterTile extends StatelessWidget {
           style: bookTitleStyle(context, top ? 17 : 16, weight: top || current ? FontWeight.w700 : FontWeight.w400)
               .copyWith(color: excerpt ? scheme.onSurfaceVariant : current ? scheme.primary : scheme.onSurface),
         ),
-        trailing: voiced
-            ? Row(key: const Key('voiced-mark'), mainAxisSize: MainAxisSize.min, children: [
-                Icon(Icons.download_done_rounded, size: 18, color: markColor),
-                const SizedBox(width: 4),
-                Text(context.l10n.voiced, style: theme.textTheme.labelMedium?.copyWith(color: markColor)),
-              ])
-            : null,
+        subtitle: narrow ? mark : null,
+        trailing: narrow ? null : mark,
         onTap: onTap,
       ),
     );
@@ -153,12 +188,21 @@ class _ChapterTile extends StatelessWidget {
 }
 
 class _DownloadBlock extends StatelessWidget {
-  const _DownloadBlock({required this.services, required this.book, required this.chapter, required this.profile});
+  const _DownloadBlock({
+    required this.services,
+    required this.book,
+    required this.chapter,
+    required this.profile,
+    required this.origin,
+    this.onListenNow,
+  });
 
   final AppServices services;
   final Book book;
   final int chapter;
   final VoiceProfile profile;
+  final Object origin;
+  final VoidCallback? onListenNow;
 
   @override
   Widget build(BuildContext context) {
@@ -203,46 +247,67 @@ class _DownloadBlock extends StatelessWidget {
         ),
       ];
     } else {
-      final failed = mine && task.status == DownloadStatus.failed;
-      children = [
-        if (failed) ...[
-          Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Icon(Icons.error_outline_rounded, size: 20, color: scheme.error),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text(l10n.downloadFailed, style: theme.textTheme.titleSmall),
-                Text(
-                  task.translationErrorReason != null
-                      ? translationErrorTextForReason(
-                          l10n,
-                          task.translationErrorReason!,
-                          rawMessage: task.googleMessage ?? '',
-                        )
-                      : l10n.google(task.googleMessage ?? ''),
-                  style: theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
-                ),
-              ]),
+      final ext = services.extensions;
+      final guard = ext?.buildTocDownloadGuard(
+        context,
+        onListenNow: onListenNow == null
+            ? null
+            : () {
+                onListenNow!();
+                Navigator.pop(context);
+              },
+      );
+      if (guard != null) {
+        children = [guard];
+      } else {
+        final failed = mine && task.status == DownloadStatus.failed;
+        children = [
+          if (failed) ...[
+            Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Icon(Icons.error_outline_rounded, size: 20, color: scheme.error),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text(l10n.downloadFailed, style: theme.textTheme.titleSmall),
+                  Text(
+                    ext?.formatDownloadError(context, task.googleMessage) ??
+                        (task.translationErrorReason != null
+                            ? translationErrorTextForReason(
+                                l10n,
+                                task.translationErrorReason!,
+                                rawMessage: task.googleMessage ?? '',
+                              )
+                            : l10n.google(task.googleMessage ?? '')),
+                    style: theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
+                  ),
+                ]),
+              ),
+            ]),
+            const SizedBox(height: 12),
+          ],
+          // The estimate is a separate line before the button (FR-D2).
+          Text(
+              ext?.formatDownloadEstimate(context, minutes) ?? l10n.notVoicedEstimate(minutes, est.dollars),
+              key: const Key('download-estimate'),
+              style: theme.textTheme.bodyMedium?.copyWith(color: scheme.onSurfaceVariant)),
+          const SizedBox(height: 10),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: FilledButton.tonalIcon(
+              key: const Key('download-start'),
+              style: FilledButton.styleFrom(minimumSize: const Size(0, 48)),
+              onPressed: () async {
+                if (ext != null) {
+                  if (!await ext.authorizeChapterDownload(context, origin) || !context.mounted) return;
+                }
+                if (context.mounted) downloads.start(book, chapter, profile);
+              },
+              icon: Icon(failed ? Icons.refresh_rounded : Icons.download_rounded),
+              label: Text(failed ? l10n.downloadAgain : l10n.downloadChapter),
             ),
-          ]),
-          const SizedBox(height: 12),
-        ],
-        // The estimate is a separate line before the button (FR-D2).
-        Text(l10n.notVoicedEstimate(minutes, est.dollars),
-            key: const Key('download-estimate'),
-            style: theme.textTheme.bodyMedium?.copyWith(color: scheme.onSurfaceVariant)),
-        const SizedBox(height: 10),
-        Align(
-          alignment: Alignment.centerLeft,
-          child: FilledButton.tonalIcon(
-            key: const Key('download-start'),
-            style: FilledButton.styleFrom(minimumSize: const Size(0, 48)),
-            onPressed: () => downloads.start(book, chapter, profile),
-            icon: Icon(failed ? Icons.refresh_rounded : Icons.download_rounded),
-            label: Text(failed ? l10n.downloadAgain : l10n.downloadChapter),
           ),
-        ),
-      ];
+        ];
+      }
     }
     return Padding(
       padding: EdgeInsets.fromLTRB(indent, 4, 8, 12),

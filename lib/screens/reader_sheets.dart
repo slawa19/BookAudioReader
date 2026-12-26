@@ -16,6 +16,7 @@ import '../translation/store.dart';
 import '../translation/windows.dart';
 import 'common.dart';
 import 'l10n/app_localizations.dart';
+import 'screen_extensions.dart';
 
 /// The theme preview in the "Text appearance" sheet: background and text color. The palettes live in `app`, so they are
 /// passed here.
@@ -351,6 +352,7 @@ class _Option extends StatelessWidget {
 /// A footnote over the page, without a transition (FR-R3), lazily translated when reading translation/bilingual (FR-2).
 Future<void> showNoteSheet(
   BuildContext context, {
+  ScreenExtensions? extensions,
   required Book book,
   required String noteId,
   required PageStyle style,
@@ -362,6 +364,7 @@ Future<void> showNoteSheet(
   final number = _noteNumber(book, noteId);
   return showScrollableSheet<void>(context, (context) {
     return _NoteSheetBody(
+      extensions: extensions,
       book: book,
       noteId: noteId,
       number: number,
@@ -375,6 +378,7 @@ Future<void> showNoteSheet(
 
 class _NoteSheetBody extends StatefulWidget {
   const _NoteSheetBody({
+    this.extensions,
     required this.book,
     required this.noteId,
     required this.number,
@@ -383,6 +387,8 @@ class _NoteSheetBody extends StatefulWidget {
     this.translator,
     this.targetLang,
   });
+
+  final ScreenExtensions? extensions;
 
   final Book book;
   final String noteId;
@@ -435,7 +441,10 @@ class _NoteSheetBodyState extends State<_NoteSheetBody> {
     final texts = _translated != null
         ? [for (final b in _translated!.blocks) b.displayText]
         : [for (final b in widget.note.blocks) b.text];
-    final errorText = _error == null ? null : translationErrorText(context.l10n, _error!);
+    final errorText = _error == null
+        ? null
+        : (widget.extensions?.formatTranslationError(context, _error!) ??
+            translationErrorText(context.l10n, _error!));
     return Padding(
       key: const Key('note-sheet'),
       padding: const EdgeInsets.fromLTRB(24, 0, 24, 28),
@@ -515,6 +524,7 @@ enum _ChapterReadiness { loading, untranslated, partial, complete }
 /// decoupled narration source, contextual chapter actions, and in-place global target language picker.
 Future<void> showTranslationSheet(
   BuildContext context, {
+  ScreenExtensions? extensions,
   required Book book,
   required int chapterIndex,
   required Library library,
@@ -526,6 +536,7 @@ Future<void> showTranslationSheet(
 }) {
   return showScrollableSheet<void>(context, (context) {
     return _TranslationSheetBody(
+      extensions: extensions,
       book: book,
       chapterIndex: chapterIndex,
       library: library,
@@ -540,6 +551,7 @@ Future<void> showTranslationSheet(
 
 class _TranslationSheetBody extends StatefulWidget {
   const _TranslationSheetBody({
+    this.extensions,
     required this.book,
     required this.chapterIndex,
     required this.library,
@@ -549,6 +561,8 @@ class _TranslationSheetBody extends StatefulWidget {
     required this.onNarrationSourceChanged,
     required this.onTargetLanguageChanged,
   });
+
+  final ScreenExtensions? extensions;
 
   final Book book;
   final int chapterIndex;
@@ -598,6 +612,7 @@ class _TranslationSheetBodyState extends State<_TranslationSheetBody> {
 
   @override
   void dispose() {
+    widget.extensions?.leave(this);
     unawaited(_chapterSub?.cancel() ?? Future<void>.value());
     super.dispose();
   }
@@ -645,6 +660,11 @@ class _TranslationSheetBodyState extends State<_TranslationSheetBody> {
   Future<void> _runChapterAction({required bool retranslate}) async {
     final tr = widget.translator;
     if (tr == null || _running) return;
+    final ext = widget.extensions;
+    if (ext != null) {
+      if (!await ext.authorize(ServiceAction.translation, this)) return;
+      if (!mounted) return;
+    }
     final lang = _activeTargetLang();
     final seq = ++_actionSeq;
     setState(() {
@@ -772,7 +792,10 @@ class _TranslationSheetBodyState extends State<_TranslationSheetBody> {
         final mode = widget.library.bookViewMode(widget.book.id);
         final source = widget.library.bookNarrationSource(widget.book.id);
         final langLabel = translationLanguageLabel(l10n, _activeTargetLang());
-        final errorText = _error == null ? null : translationErrorText(l10n, _error!);
+        final errorText = _error == null
+            ? null
+            : (widget.extensions?.formatTranslationError(context, _error!) ??
+                translationErrorText(l10n, _error!));
         return Padding(
           key: const Key('translation-sheet'),
           padding: const EdgeInsets.only(bottom: 24),
@@ -811,9 +834,14 @@ class _TranslationSheetBodyState extends State<_TranslationSheetBody> {
                           ),
                       ],
                       selected: {mode},
-                      onSelectionChanged: (sel) {
+                      onSelectionChanged: (sel) async {
                         final next = sel.first;
                         if (next == mode) return;
+                        final ext = widget.extensions;
+                        if (next != ViewMode.original && ext != null) {
+                          if (!await ext.authorize(ServiceAction.translation, this)) return;
+                          if (!mounted) return;
+                        }
                         widget.library.setBookViewMode(widget.book.id, next);
                         widget.onNarrationSourceChanged();
                       },
@@ -873,6 +901,10 @@ class _TranslationSheetBodyState extends State<_TranslationSheetBody> {
                       trailing: Text(l10n.change, style: theme.textTheme.labelLarge?.copyWith(color: scheme.primary)),
                       onTap: _pickLanguage,
                     ),
+                    if (widget.extensions?.buildTranslationFooter(context) case final footer?) ...[
+                      const Divider(height: 16),
+                      footer,
+                    ],
                   ],
                 ),
               ),
@@ -887,6 +919,7 @@ class _TranslationSheetBodyState extends State<_TranslationSheetBody> {
 /// Recap covers the story up to the current reading position.
 Future<void> showRecapSheet(
   BuildContext context, {
+  ScreenExtensions? extensions,
   required Book book,
   required int currentBlock,
   int? currentOffset,
@@ -899,6 +932,7 @@ Future<void> showRecapSheet(
 }) {
   return showScrollableSheet<void>(context, (context) {
     return _RecapSheetBody(
+      extensions: extensions,
       book: book,
       currentBlock: currentBlock,
       currentOffset: currentOffset,
@@ -914,6 +948,7 @@ Future<void> showRecapSheet(
 
 class _RecapSheetBody extends StatefulWidget {
   const _RecapSheetBody({
+    this.extensions,
     required this.book,
     required this.currentBlock,
     this.currentOffset,
@@ -924,6 +959,8 @@ class _RecapSheetBody extends StatefulWidget {
     this.translationStore,
     this.chapterGeneration,
   });
+
+  final ScreenExtensions? extensions;
 
   final Book book;
   final int currentBlock;
@@ -949,10 +986,41 @@ class _RecapSheetBodyState extends State<_RecapSheetBody> {
   @override
   void initState() {
     super.initState();
-    _load();
+    if (widget.extensions?.deferRecapLoad ?? false) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _load();
+      });
+    } else {
+      _load();
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.extensions?.leave(this);
+    if (widget.extensions?.cancelRecapOnDispose ?? false) {
+      widget.recap.cancelBook(widget.book.id);
+    }
+    super.dispose();
+  }
+
+  void _dismissSelf() {
+    final route = ModalRoute.of(context);
+    if (route != null && route.isActive) {
+      Navigator.of(context).removeRoute(route);
+    }
   }
 
   Future<void> _load() async {
+    final ext = widget.extensions;
+    if (ext != null) {
+      final ok = await ext.authorize(ServiceAction.recap, this);
+      if (!mounted) return;
+      if (!ok) {
+        _dismissSelf();
+        return;
+      }
+    }
     setState(() {
       _loading = true;
       _error = null;
@@ -985,12 +1053,17 @@ class _RecapSheetBodyState extends State<_RecapSheetBody> {
         });
       }
     } catch (e) {
-      if (mounted) {
-        setState(() {
-          _error = e;
-          _loading = false;
-        });
+      if (!mounted) return;
+      if ((widget.extensions?.popRecapOnCancelled ?? false) &&
+          e is TranslationError &&
+          e.reason == TranslationErrorReason.cancelled) {
+        _dismissSelf();
+        return;
       }
+      setState(() {
+        _error = e;
+        _loading = false;
+      });
     }
   }
 
@@ -999,7 +1072,10 @@ class _RecapSheetBodyState extends State<_RecapSheetBody> {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final l10n = context.l10n;
-    final errorText = _error == null ? null : translationErrorText(l10n, _error!);
+    final errorText = _error == null
+        ? null
+        : (widget.extensions?.formatTranslationError(context, _error!) ??
+            translationErrorText(l10n, _error!));
     return Padding(
       key: const Key('recap-sheet'),
       padding: const EdgeInsets.only(bottom: 28),
@@ -1079,6 +1155,10 @@ class _RecapSheetBodyState extends State<_RecapSheetBody> {
                       style: theme.textTheme.bodyMedium?.copyWith(color: scheme.onSurfaceVariant),
                     ),
                     const SizedBox(height: 12),
+                  ],
+                  if (widget.extensions?.buildRecapFooter(context) case final footer?) ...[
+                    const Divider(height: 16),
+                    footer,
                   ],
                 ],
               ],
