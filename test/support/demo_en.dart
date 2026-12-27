@@ -156,9 +156,15 @@ const demoRecapChapter3Start =
 void useDemoRecap(Prototype p) {
   p.settings.translationLanguage = demoTranslationLanguage;
   final engine = p.recap.engine as FakeRecapEngine;
-  for (final text in [demoRecapChapter1, demoRecapChapter2, demoRecapChapter3Start]) {
+  final localized = [
+    ('Kapitel I. Hinunter in den Kaninchenbau', demoRecapChapter1),
+    ('Kapitel II. Der Tränensee', demoRecapChapter2),
+    (null, demoRecapChapter3Start),
+  ];
+  for (final (title, text) in localized) {
     engine.enqueueResponse(RecapResponse(
       summary: text,
+      title: title,
       usage: const TranslationUsage(inputTokens: 1200, outputTokens: 180),
     ));
   }

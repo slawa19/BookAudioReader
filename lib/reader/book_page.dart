@@ -41,6 +41,7 @@ class BookPage extends StatelessWidget {
     required this.colors,
     required this.imageFor,
     this.highlightBlocks = const {},
+    this.highlightSecondary,
     this.translatedBlocks = const {},
     this.textSelection,
   });
@@ -51,6 +52,7 @@ class BookPage extends StatelessWidget {
   final PageColors colors;
   final ImageProvider Function(String imageId) imageFor;
   final Set<int> highlightBlocks;
+  final bool? highlightSecondary;
   final Map<int, Block> translatedBlocks;
   final PageTextSelection? textSelection;
 
@@ -115,7 +117,11 @@ class BookPage extends StatelessWidget {
             ),
           ),
         for (final f in page.fragments)
-          if (highlightBlocks.contains(f.block) && !f.isImage)
+          if (highlightBlocks.contains(f.block) &&
+              !f.isImage &&
+              (highlightSecondary == null ||
+                  f.secondary == highlightSecondary ||
+                  (highlightSecondary! && !translatedBlocks.containsKey(f.block))))
             Positioned(
               key: ValueKey('hl-${f.block}-${f.start}${f.secondary ? '-s' : ''}'),
               top: f.top - 2,

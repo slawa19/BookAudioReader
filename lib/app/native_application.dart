@@ -206,6 +206,7 @@ class NativeApplication extends AppAssembly {
     recap = RecapCoordinator(
       engine: recapEngine,
       store: FileRecapStore(library.root),
+      supportsLocalizedTitle: recapEngine is CurrentKeyRecapEngine,
       onUsage: recordTextUsage,
     );
     String currentTargetLang() {

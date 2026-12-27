@@ -247,7 +247,9 @@ void main() {
 
       expect(settings.translationLanguage, 'de');
       expect(find.byKey(const Key('translation-sheet')), findsOneWidget);
-      expect(find.text('Target language: Deutsch'), findsOneWidget);
+      final targetTile = find.byKey(const Key('translation-target-language'));
+      expect(find.descendant(of: targetTile, matching: find.text('Translation language')), findsOneWidget);
+      expect(find.descendant(of: targetTile, matching: find.text('Deutsch')), findsOneWidget);
       expect(find.text('Translate chapter'), findsOneWidget);
       expect(find.byKey(const Key('retranslate-chapter')), findsNothing);
     });

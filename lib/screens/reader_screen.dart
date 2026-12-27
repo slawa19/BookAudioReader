@@ -79,17 +79,20 @@ class ReaderScreenState extends State<ReaderScreen> {
   String _loadedTranslationLang = '';
   String? _localeCode;
   ViewMode? _lastLayoutViewMode;
+  ViewMode? _lastRebuiltViewMode;
   String? _lastLayoutLang;
   int _loadSeq = 0;
   int _translationRevision = 0;
   bool _translatingVisible = false;
   Object? _translationError;
+  bool _translationErrorDismissed = false;
   String? _inFlightVisibleKey;
   int _inFlightVisibleSeq = 0;
   late ReadingPosition _anchor;
   ReadingPosition? _heldAfterClose;
   double _topInset = 0;
   double? _topBarHeight;
+  double? _bottomBarHeight;
   double _bottomInset = 0;
   late PageStyle _style;
   late EdgeInsets _pad;
@@ -165,6 +168,7 @@ class ReaderScreenState extends State<ReaderScreen> {
         ? ReadingPosition(narration.block!, 0)
         : s.library.positionOf(book.id) ?? const ReadingPosition(0, 0);
     _lastState = narration.state;
+    _lastRebuiltViewMode = s.library.bookViewMode(book.id);
     _seenCommands = narration.commandRevision;
     narration.addListener(_onNarration);
     s.downloads.addListener(_rebuild);
@@ -252,6 +256,7 @@ class ReaderScreenState extends State<ReaderScreen> {
       _translatedSpeech = nextSpeech;
       _translationRevision++;
       _translationError = null;
+      _translationErrorDismissed = false;
     });
   }
 
@@ -313,6 +318,7 @@ class ReaderScreenState extends State<ReaderScreen> {
       _translatedSpeech = speechMap;
       _translationRevision++;
       _translationError = null;
+      _translationErrorDismissed = false;
     });
     if (ensureVisible) {
       unawaited(_ensureVisibleWindowTranslated());
@@ -355,6 +361,7 @@ class ReaderScreenState extends State<ReaderScreen> {
       setState(() {
         _translatingVisible = true;
         _translationError = null;
+        _translationErrorDismissed = false;
       });
     }
     try {
@@ -411,14 +418,20 @@ class ReaderScreenState extends State<ReaderScreen> {
   void _rebuild() {
     if (!mounted) return;
     final currentLang = _effectiveTargetLang();
+    final currentViewMode = s.library.bookViewMode(book.id);
+    final viewModeChanged = _lastRebuiltViewMode != null && _lastRebuiltViewMode != currentViewMode;
+    _lastRebuiltViewMode = currentViewMode;
     final langChanged =
         _loadedTranslationLang.isNotEmpty && _loadedTranslationLang != currentLang;
+    if (langChanged || viewModeChanged) {
+      _translationError = null;
+      _translationErrorDismissed = false;
+    }
     if (langChanged) {
       _loadSeq++;
       _inFlightVisibleSeq++;
       _inFlightVisibleKey = null;
       _translatingVisible = false;
-      _translationError = null;
       _loadedChapterGens.clear();
       _translatedBlocks = {};
       _translatedSpeech = {};
@@ -426,8 +439,8 @@ class ReaderScreenState extends State<ReaderScreen> {
       _translationRevision++;
     }
     setState(() {});
-    if (s.library.bookViewMode(book.id) != ViewMode.original &&
-        _loadedTranslationLang != currentLang) {
+    if (currentViewMode != ViewMode.original &&
+        (_loadedTranslationLang != currentLang || viewModeChanged)) {
       unawaited(_loadCachedTranslationsForCurrent(ensureVisible: true));
     }
   }
@@ -1575,14 +1588,25 @@ class ReaderScreenState extends State<ReaderScreen> {
     final recap = s.recap;
     if (recap == null) return;
     final viewMode = s.library.bookViewMode(book.id);
-    final lang = _effectiveTargetLang();
+    final recapLang = resolveRecapLanguage(
+      viewMode: viewMode,
+      uiLang: _localeCode ?? s.settings.language ?? 'en',
+      translationTargetLang: _effectiveTargetLang(),
+    );
     final int boundaryBlock;
     final int boundaryOffset;
     final bool boundaryInOriginal;
     if (_mine && _following && narration.sounding != null) {
       boundaryBlock = narration.sounding!.block;
-      boundaryOffset = narration.sounding!.offset;
-      boundaryInOriginal = s.library.bookNarrationSource(book.id) == NarrationSource.original;
+      final sourceIsOriginal = s.library.bookNarrationSource(book.id) == NarrationSource.original;
+      if (!sourceIsOriginal && recapLang != _effectiveTargetLang()) {
+        // Narration offset belongs to the translation language, not recapLang; exclude the current block conservatively.
+        boundaryOffset = 0;
+        boundaryInOriginal = true;
+      } else {
+        boundaryOffset = narration.sounding!.offset;
+        boundaryInOriginal = sourceIsOriginal;
+      }
     } else if (_layout != null && _current.fragments.isNotEmpty) {
       final last = _current.fragments.last;
       boundaryBlock = last.block;
@@ -1601,11 +1625,11 @@ class ReaderScreenState extends State<ReaderScreen> {
         currentBlock: boundaryBlock,
         currentOffset: boundaryOffset,
         boundaryInOriginal: boundaryInOriginal,
-        targetLang: lang,
+        targetLang: recapLang,
         preferTranslation: viewMode != ViewMode.original,
         recap: recap,
         translationStore: s.translator?.store,
-        chapterGeneration: s.translator == null ? null : (c) => s.translator!.chapterGenerationOf(book.id, lang, c),
+        chapterGeneration: s.translator == null ? null : (c) => s.translator!.chapterGenerationOf(book.id, recapLang, c),
       ),
     );
   }
@@ -1773,6 +1797,7 @@ class ReaderScreenState extends State<ReaderScreen> {
                           colors: colors,
                           imageFor: (id) => s.library.image(book.id, id),
                           highlightBlocks: highlight,
+                          highlightSecondary: _selectedBlock != null ? null : _narrationSideForBilingual(),
                           translatedBlocks: s.library.bookViewMode(book.id) == ViewMode.original
                               ? const {}
                               : _translatedBlocks,
@@ -1786,57 +1811,76 @@ class ReaderScreenState extends State<ReaderScreen> {
               ),
               ),
             ),
-            if (s.library.bookViewMode(book.id) != ViewMode.original && (_translatingVisible || _translationError != null))
-              Positioned(
-                top: _panels ? ((_topBarHeight ?? _topInset) + 8) : (_topInset + 8),
-                left: 16,
-                right: 16,
-                child: Center(
-                  child: Material(
-                    key: const Key('translation-status-pill'),
-                    color: _translationError != null ? scheme.errorContainer : scheme.secondaryContainer,
-                    borderRadius: BorderRadius.circular(20),
-                    elevation: 2,
-                    child: InkWell(
+            if (s.library.bookViewMode(book.id) != ViewMode.original &&
+                (_translatingVisible || (_translationError != null && !_translationErrorDismissed)))
+              () {
+                final showError = !_translatingVisible && _translationError != null;
+                final bottomBarShown = _panels || playerVisible;
+                final pillBottom = bottomBarShown
+                    ? ((_bottomBarHeight ?? (140 + _bottomInset)) + 10)
+                    : (_bottomInset + (downloading ? 104 : 36));
+                final fg = showError ? scheme.onErrorContainer : scheme.onSecondaryContainer;
+                final labelText = showError
+                    ? (s.extensions?.formatTranslationError(context, _translationError!) ??
+                        translationErrorText(l10n, _translationError!) ??
+                        l10n.translationErrorGeneric)
+                    : l10n.translatingProgress;
+                return Positioned(
+                  bottom: pillBottom,
+                  left: 16,
+                  right: 16,
+                  child: Center(
+                    child: Material(
+                      key: const Key('translation-status-pill'),
+                      color: showError ? scheme.errorContainer : scheme.secondaryContainer,
                       borderRadius: BorderRadius.circular(20),
-                      onTap: _translationError != null ? () => unawaited(_ensureVisibleWindowTranslated()) : null,
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            if (_translatingVisible)
-                              SizedBox(
-                                width: 14,
-                                height: 14,
-                                child: CircularProgressIndicator(strokeWidth: 2, color: scheme.onSecondaryContainer),
-                              )
-                            else
-                              Icon(Icons.refresh_rounded, size: 16, color: scheme.onErrorContainer),
-                            const SizedBox(width: 8),
-                            Flexible(
-                              child: Text(
-                                (_translationError == null
-                                        ? null
-                                        : (s.extensions?.formatTranslationError(context, _translationError!) ??
-                                            translationErrorText(l10n, _translationError!))) ??
-                                    l10n.translatingProgress,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: theme.textTheme.labelMedium?.copyWith(
-                                  color: _translationError != null
-                                      ? scheme.onErrorContainer
-                                      : scheme.onSecondaryContainer,
+                      elevation: 2,
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(20),
+                        onTap: showError ? () => unawaited(_ensureVisibleWindowTranslated()) : null,
+                        child: Padding(
+                          padding: showError
+                              ? const EdgeInsets.fromLTRB(14, 4, 4, 4)
+                              : const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              if (_translatingVisible)
+                                SizedBox(
+                                  width: 14,
+                                  height: 14,
+                                  child: CircularProgressIndicator(strokeWidth: 2, color: fg),
+                                )
+                              else
+                                Icon(Icons.refresh_rounded, size: 16, color: fg),
+                              const SizedBox(width: 8),
+                              Flexible(
+                                child: Text(
+                                  labelText,
+                                  softWrap: showError,
+                                  maxLines: showError ? null : 1,
+                                  overflow: showError ? TextOverflow.visible : TextOverflow.ellipsis,
+                                  style: theme.textTheme.labelMedium?.copyWith(color: fg),
                                 ),
                               ),
-                            ),
-                          ],
+                              if (showError)
+                                IconButton(
+                                  key: const Key('translation-pill-dismiss'),
+                                  tooltip: l10n.close,
+                                  constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
+                                  padding: EdgeInsets.zero,
+                                  visualDensity: VisualDensity.compact,
+                                  icon: Icon(Icons.close_rounded, size: 18, color: fg),
+                                  onPressed: () => setState(() => _translationErrorDismissed = true),
+                                ),
+                            ],
+                          ),
                         ),
                       ),
                     ),
                   ),
-                ),
-              ),
+                );
+              }(),
             if (!_panels && !playerVisible)
               Positioned(
                 left: 16,
@@ -1885,19 +1929,32 @@ class ReaderScreenState extends State<ReaderScreen> {
                 visible: _panels,
                 from: const Offset(0, 1),
                 alignment: Alignment.bottomCenter,
-                child: _BottomPanel(
-                  slider: _sliderStrip(context),
-                  download: _panels ? downloadLine : null,
-                  voiceName: s.library.bookVoice(book.id) ?? s.settings.voice,
-                  onVoice: _openVoice,
-                  onListen: listen,
-                  bottomInset: _bottomInset,
+                child: MeasureSize(
+                  onChange: (size) {
+                    if (mounted && (_bottomBarHeight == null || (size.height - _bottomBarHeight!).abs() > 0.5)) {
+                      setState(() => _bottomBarHeight = size.height);
+                    }
+                  },
+                  child: _BottomPanel(
+                    slider: _sliderStrip(context),
+                    download: _panels ? downloadLine : null,
+                    voiceName: s.library.bookVoice(book.id) ?? s.settings.voice,
+                    onVoice: _openVoice,
+                    onListen: listen,
+                    bottomInset: _bottomInset,
+                  ),
                 ),
               ),
             if (playerVisible)
               Align(
                 alignment: Alignment.bottomCenter,
-                child: PlayerPanel(
+                child: MeasureSize(
+                  onChange: (size) {
+                    if (mounted && (_bottomBarHeight == null || (size.height - _bottomBarHeight!).abs() > 0.5)) {
+                      setState(() => _bottomBarHeight = size.height);
+                    }
+                  },
+                  child: PlayerPanel(
                   narration: narration,
                   settings: s.settings,
                   voiceName: s.library.bookVoice(book.id) ?? s.settings.voice,
@@ -1943,6 +2000,7 @@ class ReaderScreenState extends State<ReaderScreen> {
                   onMessageHeight: (h) {
                     if (_messageBody == null || (h - _messageBody!).abs() > 0.5) setState(() => _messageBody = h);
                   },
+                ),
                 ),
               ),
           ],

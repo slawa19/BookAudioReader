@@ -73,12 +73,8 @@ class FileRecapStore implements RecapStore {
         parserVersion: summary.parserVersion,
       );
       if ((cancelled != null && cancelled()) || startGen != (_bookGens[bookId] ?? 0)) return;
-      final next = RecapDocument(
-        parserVersion: summary.parserVersion,
-        targetLang: summary.targetLang,
-        chapters: {...?existing?.chapters, summary.chapterIndex: summary},
-      );
-      _writeJsonAtomicSync(_recapFile(bookId, summary.targetLang), next.toJson());
+      final base = existing ?? RecapDocument(parserVersion: summary.parserVersion, targetLang: summary.targetLang);
+      _writeJsonAtomicSync(_recapFile(bookId, summary.targetLang), base.withSummary(summary).toJson());
     });
   }
 

@@ -123,6 +123,7 @@ void main() {
   testWidgets('11 recap', (tester) async {
     final p = await pumpEnglish(tester);
     useDemoRecap(p);
+    p.library.setBookViewMode(englishBookId, ViewMode.translation);
     await openAlice(tester, p, at: const ReadingPosition(58, 0));
     await seedDemoCharacters(p, currentBook(tester));
     await tapCenter(tester);

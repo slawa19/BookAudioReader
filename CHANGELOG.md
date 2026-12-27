@@ -5,6 +5,20 @@ history.
 
 ## Unreleased
 
+### Fixed
+
+- Recap now follows the active reading mode language (uses the interface language in Original mode and the translation
+  language in Translation and Bilingual modes), shows a subtle language caption, and displays localized chapter
+  headings when available.
+- Opening the table of contents in long books scrolls directly to the current chapter.
+- The translation error banner now sits at the bottom above the controls, wraps the full message without truncation,
+  and can be dismissed.
+- Audio quotes omit inline footnote markers from the displayed quote text.
+- Bilingual narration highlights only the active side (original or translation) instead of both boxes.
+- The translation language row keeps a stable height on narrow screens, and the quote fragment picker adds a soft fade
+  at the top scroll edge.
+- Notification artwork falls back to the generated cover placeholder if a saved cover image is missing on disk.
+
 ## 0.2.1 — 2026-12-19
 
 The target for GitHub Releases is `v0.2.1`, with `BookAudioReader-0.2.1.apk` as build number 5.
