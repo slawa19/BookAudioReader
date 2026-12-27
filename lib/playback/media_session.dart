@@ -93,21 +93,28 @@ class NarrationMediaHandler extends BaseAudioHandler {
       error: controller.error?.googleMessage,
     );
     final book = card();
+    final art = book?.art;
+    final isLocalArt = art != null && art.scheme == 'file';
     final item = !state.session || book == null
         ? null
         : MediaItem(
             id: book.id,
             title: book.title,
             artist: book.chapter,
-            artUri: book.art,
+            // Pass local covers only via audio_service's artCacheFile extra so
+            // Android SystemUI does not try to open a private file:// URI across
+            // processes (FileNotFoundException / ENOENT).
+            artUri: isLocalArt ? null : art,
             displayTitle: book.title,
             displaySubtitle: book.chapter,
             displayDescription: state.message,
+            extras: isLocalArt ? <String, dynamic>{'artCacheFile': art.toFilePath()} : null,
             // No duration: the card controls segments, not seconds.
           );
     // The package compares MediaItem only by id; the chapter and status of one book
-    // must update the card too.
-    final mediaKey = item == null ? null : (item.id, item.title, item.artist, item.artUri, item.displayDescription);
+    // must update the card too. Key on book.art rather than item.artUri because
+    // local file:// covers omit artUri.
+    final mediaKey = item == null ? null : (item.id, item.title, item.artist, art, item.displayDescription);
     if (_mediaKey != mediaKey) {
       _mediaKey = mediaKey;
       mediaItem.add(item);

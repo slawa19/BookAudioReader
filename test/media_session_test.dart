@@ -102,7 +102,8 @@ void main() {
     addTearDown(controller.dispose);
     expect(handler.mediaItem.value!.title, 'Title');
     expect(handler.mediaItem.value!.artist, 'Chapter');
-    expect(handler.mediaItem.value!.artUri, Uri.file('/cover.jpg'));
+    expect(handler.mediaItem.value!.artUri, isNull);
+    expect(handler.mediaItem.value!.extras?['artCacheFile'], Uri.file('/cover.jpg').toFilePath());
     expect(handler.mediaItem.value!.duration, isNull);
     expect(handler.playbackState.value.systemActions, isEmpty);
     await handler.play();
@@ -269,5 +270,50 @@ void main() {
     expect(handler.mediaItem.value, isNotNull);
     expect(lifecycle.calls, 1);
     expect(lifecycle.stops, 1);
+  });
+
+  test('local file covers use artCacheFile, republish on path change and clear, keep non-file URIs', () async {
+    final controller = RecordingNarration();
+    final lifecycle = RecordingLifecycle();
+    final lightUri = Uri.file('/light.png');
+    final sepiaUri = Uri.file('/sepia.png');
+    final contentUri = Uri.parse('content://example.provider/cover.png');
+    var card = MediaCard(id: 'book', title: 'Title', chapter: 'Chapter', art: lightUri);
+    final handler = NarrationMediaHandler(
+      controller: controller,
+      strings: () => strings,
+      card: () => card,
+      lifecycle: lifecycle,
+    );
+    final items = <MediaItem?>[];
+    final sub = handler.mediaItem.listen(items.add);
+    addTearDown(() async {
+      handler.dispose();
+      await sub.cancel();
+      controller.dispose();
+    });
+    await Future<void>.delayed(Duration.zero);
+    expect(handler.mediaItem.value!.artUri, isNull);
+    expect(handler.mediaItem.value!.extras?['artCacheFile'], lightUri.toFilePath());
+
+    card = MediaCard(id: 'book', title: 'Title', chapter: 'Chapter', art: sepiaUri);
+    handler.publish();
+    await Future<void>.delayed(Duration.zero);
+    expect(handler.mediaItem.value!.artUri, isNull);
+    expect(handler.mediaItem.value!.extras?['artCacheFile'], sepiaUri.toFilePath());
+
+    card = const MediaCard(id: 'book', title: 'Title', chapter: 'Chapter');
+    handler.publish();
+    await Future<void>.delayed(Duration.zero);
+    expect(handler.mediaItem.value!.artUri, isNull);
+    expect(handler.mediaItem.value!.extras, isNull);
+
+    card = MediaCard(id: 'book', title: 'Title', chapter: 'Chapter', art: contentUri);
+    handler.publish();
+    await Future<void>.delayed(Duration.zero);
+    expect(handler.mediaItem.value!.artUri, contentUri);
+    expect(handler.mediaItem.value!.extras, isNull);
+
+    expect(items, hasLength(4));
   });
 }
