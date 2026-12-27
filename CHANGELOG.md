@@ -18,6 +18,8 @@ history.
 - The translation language row keeps a stable height on narrow screens, and the quote fragment picker adds a soft fade
   at the top scroll edge.
 - Notification artwork falls back to the generated cover placeholder if a saved cover image is missing on disk.
+- Local notification covers are passed via `artCacheFile` instead of a private `file://` URI, eliminating Android
+  SystemUI `FileNotFoundException` warnings in system logs.
 
 ## 0.2.1 — 2026-12-19
 
