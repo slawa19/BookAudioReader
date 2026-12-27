@@ -10,7 +10,8 @@ import 'theme.dart';
 /// The same colors, first letter and typeface as BookCover on the shelf.
 Future<Uri> notificationArtwork(Directory root, ShelfEntry entry, Palette palette) async {
   if (entry.cover != null) {
-    return File('${root.path}/books/${entry.id}/cover.jpg').uri;
+    final coverFile = File('${root.path}/books/${entry.id}/cover.jpg');
+    if (await coverFile.exists()) return coverFile.uri;
   }
   final file = File('${root.path}/tmp/media-covers/${entry.id}-${palette.name}.png');
   if (await file.exists()) return file.uri;

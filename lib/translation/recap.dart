@@ -20,6 +20,8 @@ class CachedChapterSummary {
     int? startChapterIndex,
     this.schemaVersion = recapSummarySchemaVersion,
     this.title = '',
+    this.localizedTitle,
+    this.preferTranslation,
     required this.parserVersion,
     required this.targetLang,
     required this.model,
@@ -32,6 +34,8 @@ class CachedChapterSummary {
   final int startChapterIndex;
   final int schemaVersion;
   final String title;
+  final String? localizedTitle;
+  final bool? preferTranslation;
   final int parserVersion;
   final String targetLang;
   final String model;
@@ -47,6 +51,8 @@ class CachedChapterSummary {
     'startChapterIndex': startChapterIndex,
     'schemaVersion': schemaVersion,
     if (title.isNotEmpty) 'title': title,
+    if (localizedTitle != null) 'localizedTitle': localizedTitle,
+    if (preferTranslation != null) 'preferTranslation': preferTranslation,
     'parserVersion': parserVersion,
     'targetLang': targetLang,
     'model': model,
@@ -64,6 +70,8 @@ class CachedChapterSummary {
       startChapterIndex: json['startChapterIndex'] as int? ?? chapterIndex,
       schemaVersion: json['schemaVersion'] as int? ?? 1,
       title: json['title'] as String? ?? '',
+      localizedTitle: json['localizedTitle'] is String ? json['localizedTitle']! as String : null,
+      preferTranslation: json['preferTranslation'] is bool ? json['preferTranslation']! as bool : null,
       parserVersion: json['parserVersion']! as int,
       targetLang: json['targetLang']! as String,
       model: json['model'] as String? ?? defaultTranslationModel,
@@ -81,25 +89,52 @@ class RecapDocument {
     required this.parserVersion,
     required this.targetLang,
     this.chapters = const {},
+    this.originalChapters = const {},
   });
 
   final int parserVersion;
   final String targetLang;
   final Map<int, CachedChapterSummary> chapters;
 
+  /// Mode-specific cache for `preferTranslation == false` so Original and Translation never overwrite each other
+  /// when `uiLang == translationTargetLang`. Legacy entries (`preferTranslation == null`) remain in [chapters].
+  final Map<int, CachedChapterSummary> originalChapters;
+
+  RecapDocument withSummary(CachedChapterSummary summary) =>
+      summary.preferTranslation == false
+          ? RecapDocument(
+              parserVersion: summary.parserVersion,
+              targetLang: summary.targetLang,
+              chapters: chapters,
+              originalChapters: {...originalChapters, summary.chapterIndex: summary},
+            )
+          : RecapDocument(
+              parserVersion: summary.parserVersion,
+              targetLang: summary.targetLang,
+              chapters: {...chapters, summary.chapterIndex: summary},
+              originalChapters: originalChapters,
+            );
+
   Map<String, Object?> toJson() => {
     'parserVersion': parserVersion,
     'targetLang': targetLang,
     'chapters': {for (final e in chapters.entries) '${e.key}': e.value.toJson()},
+    if (originalChapters.isNotEmpty)
+      'originalChapters': {for (final e in originalChapters.entries) '${e.key}': e.value.toJson()},
   };
 
   factory RecapDocument.fromJson(Map<String, Object?> json) {
     final raw = json['chapters'] as Map<String, Object?>? ?? const {};
+    final rawOrig = json['originalChapters'] as Map<String, Object?>? ?? const {};
     return RecapDocument(
       parserVersion: json['parserVersion']! as int,
       targetLang: json['targetLang']! as String,
       chapters: {
         for (final e in raw.entries)
+          int.parse(e.key): CachedChapterSummary.fromJson(e.value! as Map<String, Object?>),
+      },
+      originalChapters: {
+        for (final e in rawOrig.entries)
           int.parse(e.key): CachedChapterSummary.fromJson(e.value! as Map<String, Object?>),
       },
     );
@@ -129,10 +164,12 @@ class RecapRequest {
 class RecapResponse {
   const RecapResponse({
     required this.summary,
+    this.title,
     this.usage = const TranslationUsage(inputTokens: 0, outputTokens: 0),
   });
 
   final String summary;
+  final String? title;
   final TranslationUsage usage;
 }
 
@@ -206,9 +243,10 @@ class GeminiRecapEngine implements RecapEngine {
     final glossary = formatGlossarySection(request.memorySubset);
     final system = '''You write concise, spoiler-free story recaps in "${request.targetLang}".
 Rules:
-1. Summarize ONLY events, facts, and character actions explicitly present in the provided excerpt.
-2. Never speculate, extrapolate, or mention future events beyond the excerpt.
-3. Preserve canonical character and term names from the glossary if present.
+1. Return "title": a concise translation of the provided "Chapter:" header into "${request.targetLang}" without inventing headings; return "" if the input "Chapter:" header is empty; preserve numbers, Roman numerals (e.g. "IV."), and canonical glossary names.
+2. Return "summary": concise recap summarizing ONLY events, facts, and character actions explicitly present in the provided excerpt.
+3. Never speculate, extrapolate, or mention future events beyond the excerpt.
+4. Preserve canonical character and term names from the glossary if present.
 ${glossary.isEmpty ? '' : '\n[KNOWN GLOSSARY SO FAR]\n$glossary'}''';
 
     final body = jsonEncode({
@@ -234,9 +272,10 @@ ${glossary.isEmpty ? '' : '\n[KNOWN GLOSSARY SO FAR]\n$glossary'}''';
         'responseSchema': {
           'type': 'OBJECT',
           'properties': {
+            'title': {'type': 'STRING'},
             'summary': {'type': 'STRING'},
           },
-          'required': ['summary'],
+          'required': ['title', 'summary'],
         },
       },
     });
@@ -307,7 +346,9 @@ ${glossary.isEmpty ? '' : '\n[KNOWN GLOSSARY SO FAR]\n$glossary'}''';
       if (summary.isEmpty) {
         throw TranslationError('Empty recap summary', reason: TranslationErrorReason.invalidResponse, usage: usage);
       }
-      return RecapResponse(summary: summary, usage: usage);
+      final rawTitle = payload['title'];
+      final title = rawTitle is String && rawTitle.trim().isNotEmpty ? rawTitle.trim() : null;
+      return RecapResponse(summary: summary, title: title, usage: usage);
     } on TranslationError {
       rethrow;
     } catch (e) {
@@ -360,13 +401,9 @@ class MemoryRecapStore implements RecapStore {
     final validExisting = existing != null &&
             existing.parserVersion == summary.parserVersion &&
             existing.targetLang == summary.targetLang
-        ? existing.chapters
-        : const <int, CachedChapterSummary>{};
-    _docs[key] = RecapDocument(
-      parserVersion: summary.parserVersion,
-      targetLang: summary.targetLang,
-      chapters: {...validExisting, summary.chapterIndex: summary},
-    );
+        ? existing
+        : RecapDocument(parserVersion: summary.parserVersion, targetLang: summary.targetLang);
+    _docs[key] = validExisting.withSummary(summary);
   }
 
   @override
@@ -454,6 +491,17 @@ TranslationMemory filterMemoryUpTo(TranslationMemory source, int maxBlock) {
   );
 }
 
+String _baseLang(String lang) => lang.trim().toLowerCase().split(RegExp(r'[-_]')).first;
+
+String _composeChapterTitle(String first, String last, {required bool single}) {
+  final f = first.trim();
+  final l = last.trim();
+  if (single) return l;
+  if (f.isEmpty) return l;
+  if (l.isEmpty) return f;
+  return '$f – $l';
+}
+
 class RecapCoordinator {
   RecapCoordinator({
     required this.engine,
@@ -461,6 +509,7 @@ class RecapCoordinator {
     this.model = defaultTranslationModel,
     this.maxColdStartBatches = 8,
     this.batchCharTarget = 5000,
+    this.supportsLocalizedTitle = false,
     this.onUsage,
   });
 
@@ -469,6 +518,7 @@ class RecapCoordinator {
   final String model;
   final int maxColdStartBatches;
   final int batchCharTarget;
+  final bool supportsLocalizedTitle;
   final void Function(TranslationUsage usage, String model)? onUsage;
 
   final Map<String, int> _generations = {};
@@ -569,18 +619,46 @@ class RecapCoordinator {
     ];
     final completedSet = completedIndices.toSet();
 
+    final chapterTrCache = <int, ChapterTranslation?>{
+      if (translationStore != null) currentChapter: currentChapterCache,
+    };
+
+    Future<ChapterTranslation?> loadChapterTranslation(int chapterIdx) async {
+      if (translationStore == null) return null;
+      if (chapterTrCache.containsKey(chapterIdx)) return chapterTrCache[chapterIdx];
+      final loaded = await translationStore.loadChapter(
+        book.id,
+        chapterIdx,
+        targetLang: targetLang,
+        parserVersion: book.parserVersion,
+      );
+      chapterTrCache[chapterIdx] = loaded;
+      return loaded;
+    }
+
+    Future<String?> translatedHeadingFor(int chapterIdx) async {
+      if (translationStore == null || chapterIdx < 0 || chapterIdx >= book.chapters.length) return null;
+      final ch = book.chapters[chapterIdx];
+      if (ch.firstBlock < 0 || ch.firstBlock >= book.blocks.length) return null;
+      if (book.blocks[ch.firstBlock].kind != BlockKind.heading) return null;
+      final tr = await loadChapterTranslation(chapterIdx);
+      final text = tr?.blocks[ch.firstBlock]?.displayText.trim();
+      return text != null && text.isNotEmpty ? text : null;
+    }
+
+    Future<String?> translatedRangeHeading(int startIdx, int endIdx) async {
+      if (startIdx == endIdx) return translatedHeadingFor(endIdx);
+      final firstLoc = await translatedHeadingFor(startIdx);
+      final lastLoc = await translatedHeadingFor(endIdx);
+      if (firstLoc == null || lastLoc == null) return null;
+      return '$firstLoc – $lastLoc';
+    }
+
     Future<String> chapterTextForRange(int chapterIdx, int fromBlock, int inclusiveToBlock) async {
       if (inclusiveToBlock < fromBlock) return '';
       ChapterTranslation? tr;
       if (preferTranslation && translationStore != null) {
-        tr = chapterIdx == currentChapter && currentChapterCache != null
-            ? currentChapterCache
-            : await translationStore.loadChapter(
-                book.id,
-                chapterIdx,
-                targetLang: targetLang,
-                parserVersion: book.parserVersion,
-              );
+        tr = await loadChapterTranslation(chapterIdx);
       }
       final parts = <String>[];
       for (var b = fromBlock; b <= inclusiveToBlock; b++) {
@@ -594,9 +672,19 @@ class RecapCoordinator {
 
     // Partition completed chapters into valid cached ranges (strict coverage & endBlock <= safeBlock) vs uncached.
     final validByStart = <int, List<CachedChapterSummary>>{};
-    for (final cached in doc?.chapters.values ?? const <CachedChapterSummary>[]) {
+    final candidateEntries = doc == null
+        ? const <CachedChapterSummary>[]
+        : preferTranslation
+            ? doc.chapters.values
+            : [
+                ...doc.originalChapters.values,
+                for (final c in doc.chapters.values)
+                  if (c.preferTranslation == null) c,
+              ];
+    for (final cached in candidateEntries) {
       if (cached.schemaVersion < recapSummarySchemaVersion) continue;
       if (cached.parserVersion != book.parserVersion || cached.targetLang != targetLang) continue;
+      if (cached.preferTranslation != null && cached.preferTranslation != preferTranslation) continue;
       if (cached.startChapterIndex < 0 ||
           cached.startChapterIndex > cached.chapterIndex ||
           cached.chapterIndex >= book.chapters.length) {
@@ -617,6 +705,20 @@ class RecapCoordinator {
         }
       }
       if (!allValid) continue;
+      final rawTitle = cached.title.trim().isNotEmpty
+          ? cached.title.trim()
+          : _composeChapterTitle(
+              book.chapters[cached.startChapterIndex].title,
+              book.chapters[cached.chapterIndex].title,
+              single: cached.startChapterIndex == cached.chapterIndex,
+            );
+      if (supportsLocalizedTitle &&
+          cached.localizedTitle == null &&
+          rawTitle.isNotEmpty &&
+          _baseLang(book.language) != _baseLang(targetLang)) {
+        final localHeading = await translatedRangeHeading(cached.startChapterIndex, cached.chapterIndex);
+        if (localHeading == null) continue;
+      }
       validByStart.putIfAbsent(cached.startChapterIndex, () => []).add(cached);
     }
 
@@ -707,9 +809,7 @@ class RecapCoordinator {
       ].join('\n\n');
       final first = batch.first;
       final last = batch.last;
-      final title = batch.length == 1
-          ? last.title
-          : '${first.title} – ${last.title}';
+      final title = _composeChapterTitle(first.title, last.title, single: batch.length == 1);
       final batchGens = chapterGeneration == null
           ? const <int, int>{}
           : {for (final item in batch) item.index: chapterGeneration(item.index)};
@@ -734,11 +834,17 @@ class RecapCoordinator {
       final staleBatch = chapterGeneration != null &&
           batch.any((item) => chapterGeneration(item.index) != batchGens[item.index]);
       if (staleBatch) continue;
+      final trimmedRespTitle = resp.title?.trim();
+      final persistedLocalizedTitle = supportsLocalizedTitle
+          ? (trimmedRespTitle ?? '')
+          : (trimmedRespTitle != null && trimmedRespTitle.isNotEmpty ? trimmedRespTitle : null);
       final summary = CachedChapterSummary(
         chapterIndex: last.index,
         startChapterIndex: first.index,
         schemaVersion: recapSummarySchemaVersion,
         title: title,
+        localizedTitle: persistedLocalizedTitle,
+        preferTranslation: preferTranslation,
         parserVersion: book.parserVersion,
         targetLang: targetLang,
         model: model,
@@ -757,11 +863,24 @@ class RecapCoordinator {
     for (final startIdx in sortedStarts) {
       final cached = cachedByStart[startIdx]!;
       if (cached.summary.trim().isEmpty) continue;
-      final secTitle = cached.title.isNotEmpty
-          ? cached.title
-          : (cached.startChapterIndex == cached.chapterIndex
-              ? book.chapters[cached.chapterIndex].title
-              : '${book.chapters[cached.startChapterIndex].title} – ${book.chapters[cached.chapterIndex].title}');
+      final persistedTitle = cached.localizedTitle?.trim();
+      final String secTitle;
+      if (persistedTitle != null && persistedTitle.isNotEmpty) {
+        secTitle = persistedTitle;
+      } else {
+        final storeTitle = await translatedRangeHeading(cached.startChapterIndex, cached.chapterIndex);
+        if (storeTitle != null) {
+          secTitle = storeTitle;
+        } else {
+          secTitle = cached.title.trim().isNotEmpty
+              ? cached.title.trim()
+              : _composeChapterTitle(
+                  book.chapters[cached.startChapterIndex].title,
+                  book.chapters[cached.chapterIndex].title,
+                  single: cached.startChapterIndex == cached.chapterIndex,
+                );
+        }
+      }
       sections.add(
         RecapSection(
           chapterIndex: cached.startChapterIndex,
@@ -778,11 +897,12 @@ class RecapCoordinator {
         throw const TranslationError('Recap cancelled', reason: TranslationErrorReason.cancelled);
       }
       final subset = memory.selectPromptSubset(chapterText: liveText);
+      final liveTitle = chNow.title.trim();
       final resp = await engine.summarize(
         RecapRequest(
           sourceLang: book.language,
           targetLang: targetLang,
-          chapterTitle: chNow.title,
+          chapterTitle: liveTitle,
           text: liveText,
           memorySubset: subset,
           isPartialPrefix: true,
@@ -794,7 +914,7 @@ class RecapCoordinator {
       sections.add(
         RecapSection(
           chapterIndex: currentChapter,
-          title: chNow.title,
+          title: liveTitle,
           summary: resp.summary,
           isLivePrefix: true,
         ),

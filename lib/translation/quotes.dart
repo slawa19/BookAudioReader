@@ -84,6 +84,96 @@ class ExtractedQuote {
   final bool wasClamped;
 }
 
+bool _isHorizontalWs(int cu) => cu == 0x20 || cu == 0x09 || cu == 0x00A0;
+
+const _tightPunctAfterNote = '.,!?;:…)»”’';
+
+/// Removes [SpanStyle.noteRef] ranges from [text] and cleans whitespace/empty lines strictly at removal boundaries.
+String stripNoteRefs(String text, List<TextSpanRange> spans) {
+  if (text.isEmpty || spans.isEmpty) return text;
+  final raw = <(int start, int end)>[];
+  for (final sp in spans) {
+    if (sp.style != SpanStyle.noteRef) continue;
+    final s = sp.start.clamp(0, text.length);
+    final e = sp.end.clamp(0, text.length);
+    if (e > s) raw.add((s, e));
+  }
+  if (raw.isEmpty) return text;
+
+  raw.sort((a, b) {
+    final c = a.$1.compareTo(b.$1);
+    return c != 0 ? c : a.$2.compareTo(b.$2);
+  });
+  final merged = <(int start, int end)>[];
+  for (final r in raw) {
+    if (merged.isEmpty || r.$1 > merged.last.$2) {
+      merged.add(r);
+    } else if (r.$2 > merged.last.$2) {
+      merged[merged.length - 1] = (merged.last.$1, r.$2);
+    }
+  }
+
+  final segments = <String>[];
+  var cursor = 0;
+  for (final r in merged) {
+    segments.add(text.substring(cursor, r.$1));
+    cursor = r.$2;
+  }
+  segments.add(text.substring(cursor));
+
+  var acc = segments.first;
+  for (var i = 1; i < segments.length; i++) {
+    final right = segments[i];
+    final isLastSeam = i == segments.length - 1;
+
+    var lEnd = acc.length;
+    while (lEnd > 0 && _isHorizontalWs(acc.codeUnitAt(lEnd - 1))) {
+      lEnd--;
+    }
+    final lws = acc.length - lEnd;
+    final lCore = acc.substring(0, lEnd);
+
+    var rStart = 0;
+    while (rStart < right.length && _isHorizontalWs(right.codeUnitAt(rStart))) {
+      rStart++;
+    }
+    final rws = rStart;
+    final rCore = right.substring(rStart);
+
+    final atLineStart = lCore.isEmpty || lCore.endsWith('\n');
+    final atLineEnd = rCore.isEmpty || rCore.startsWith('\n');
+
+    if (atLineStart && atLineEnd) {
+      if (rCore.startsWith('\n')) {
+        acc = '$lCore${rCore.substring(1)}';
+      } else if (isLastSeam && lCore.endsWith('\n')) {
+        acc = lCore.substring(0, lCore.length - 1);
+      } else {
+        acc = lCore;
+      }
+    } else if (rCore.startsWith('\n')) {
+      acc = '$lCore$rCore';
+    } else if (atLineStart) {
+      acc = '$lCore$rCore';
+    } else if (rCore.isNotEmpty && _tightPunctAfterNote.contains(rCore[0])) {
+      acc = '$lCore$rCore';
+    } else if (rCore.isEmpty && isLastSeam) {
+      acc = lCore;
+    } else if (lws > 0 || rws > 0) {
+      if (lws + rws >= 2) {
+        acc = '$lCore $rCore';
+      } else if (lws == 1) {
+        acc = '${acc.substring(0, acc.length)}$rCore';
+      } else {
+        acc = '$lCore${right.substring(0, 1)}$rCore';
+      }
+    } else {
+      acc = '$lCore$rCore';
+    }
+  }
+  return acc;
+}
+
 /// Extracts and clamps user-selected quote text across `[span.startBlock .. span.endBlock]` up to [maxChars] (FR-7).
 ExtractedQuote extractQuoteText(
   Book book,
@@ -114,40 +204,44 @@ ExtractedQuote extractQuoteText(
     final s = b == firstB ? clampToGraphemeBoundary(blk.text, norm.startOffset, roundDown: true) : 0;
     var e = b == lastB ? clampToGraphemeBoundary(blk.text, norm.endOffset, roundDown: true) : blk.text.length;
     if (e <= s) continue;
-    if (displayParts.isEmpty) {
-      actualStartBlock = b;
-      actualStartOffset = s;
-    } else if (remaining <= 1) {
+    final hasPrev = displayParts.isNotEmpty;
+    if (hasPrev && remaining <= 1) {
       wasClamped = true;
       break;
-    } else {
-      remaining -= 1; // newline separator
     }
+    final sliceBudget = hasPrev ? remaining - 1 : remaining;
 
     var slice = blk.text.substring(s, e);
-    if (slice.length > remaining) {
-      var cut = clampToGraphemeBoundary(slice, remaining, roundDown: true);
+    if (slice.length > sliceBudget) {
+      var cut = clampToGraphemeBoundary(slice, sliceBudget, roundDown: true);
       final ws = slice.substring(0, cut).lastIndexOf(RegExp(r'\s'));
       if (ws > cut ~/ 2) cut = ws;
       slice = slice.substring(0, cut).trimRight();
       e = s + slice.length;
       wasClamped = true;
     }
-    if (slice.trim().isNotEmpty) {
-      displayParts.add(slice.trim());
+    final subSpans = [
+      for (final sp in blk.spans)
+        if (sp.end > s && sp.start < e)
+          TextSpanRange(
+            start: math.max(0, sp.start - s),
+            end: math.min(e - s, sp.end - s),
+            style: sp.style,
+            noteId: sp.noteId,
+          ),
+    ];
+    final displaySlice = stripNoteRefs(slice, subSpans).trim();
+    if (displaySlice.isNotEmpty) {
+      if (!hasPrev) {
+        actualStartBlock = b;
+        actualStartOffset = s;
+      } else {
+        remaining -= 1; // newline separator
+      }
+      displayParts.add(displaySlice);
       if (s == 0 && e == blk.text.length && translatedSpeechByBlock.containsKey(b)) {
         speechParts.add(translatedSpeechByBlock[b]!.trim());
       } else {
-        final subSpans = [
-          for (final sp in blk.spans)
-            if (sp.end > s && sp.start < e)
-              TextSpanRange(
-                start: math.max(0, sp.start - s),
-                end: math.min(e - s, sp.end - s),
-                style: sp.style,
-                noteId: sp.noteId,
-              ),
-        ];
         final subBlock = Block(index: b, kind: blk.kind, text: slice, spans: subSpans);
         final cleaned = speechText(subBlock).text.trim();
         if (cleaned.isNotEmpty) speechParts.add(cleaned);

@@ -8,6 +8,16 @@ export 'usage.dart';
 
 enum ViewMode { original, translation, bilingual }
 
+/// Resolves the language Recap should use for the active [viewMode] (Spec 037, F1).
+String resolveRecapLanguage({
+  required ViewMode viewMode,
+  required String uiLang,
+  required String translationTargetLang,
+}) => switch (viewMode) {
+  ViewMode.original => uiLang,
+  ViewMode.translation || ViewMode.bilingual => translationTargetLang,
+};
+
 enum NarrationSource { original, translation }
 
 /// Reading position (A§5): block, offset in it, number of characters before the block.

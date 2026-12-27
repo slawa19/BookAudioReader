@@ -115,6 +115,7 @@ void main() {
   ) async {
     final p = await pumpPrototype(tester, content: englishDemoContent(), locale: 'en');
     useDemoRecap(p);
+    p.library.setBookViewMode(englishBookId, ViewMode.translation);
     p.library.savePosition(englishBookId, const ReadingPosition(58, 0));
     await openBook(tester, 'Alice’s Adventures in Wonderland');
     await seedDemoCharacters(p, currentBook(tester));

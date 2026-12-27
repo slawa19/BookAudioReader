@@ -898,13 +898,25 @@ class _TranslationSheetBodyState extends State<_TranslationSheetBody> {
                       key: const Key('translation-target-language'),
                       contentPadding: EdgeInsets.zero,
                       leading: const Icon(Icons.g_translate_rounded),
-                      title: Text(l10n.translationSettingsHint(langLabel)),
+                      title: Text(
+                        l10n.translationLanguage,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
                       subtitle: Text(
-                        l10n.translationLanguageGlobalHint,
-                        style: theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
+                        langLabel,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                       ),
                       trailing: Text(l10n.change, style: theme.textTheme.labelLarge?.copyWith(color: scheme.primary)),
                       onTap: _pickLanguage,
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 4),
+                      child: Text(
+                        l10n.translationLanguageGlobalHint,
+                        style: theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
+                      ),
                     ),
                     if (widget.extensions?.buildTranslationFooter(context) case final footer?) ...[
                       const Divider(height: 16),
@@ -1089,6 +1101,16 @@ class _RecapSheetBodyState extends State<_RecapSheetBody> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           sheetTitle(context, l10n.recapTitle),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(24, 0, 24, 4),
+            child: Text(
+              translationLanguageLabel(l10n, widget.targetLang),
+              key: const Key('recap-language-caption'),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
+            ),
+          ),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 24),
             child: Column(

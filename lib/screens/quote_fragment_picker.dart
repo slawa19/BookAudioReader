@@ -413,7 +413,7 @@ class _QuoteFragmentPickerScreenState extends State<QuoteFragmentPickerScreen> {
                     });
                   }
 
-                  return SingleChildScrollView(
+                  final scrollView = SingleChildScrollView(
                     controller: _scrollController,
                     physics: _draggingStartHandle == null
                         ? const AlwaysScrollableScrollPhysics()
@@ -543,6 +543,19 @@ class _QuoteFragmentPickerScreenState extends State<QuoteFragmentPickerScreen> {
                           ),
                       ],
                     ),
+                  );
+                  if (constraints.maxHeight <= 0) return scrollView;
+                  final topStop = (12.0 / constraints.maxHeight).clamp(0.0, 0.25);
+                  return ShaderMask(
+                    key: const Key('quote-fragment-scroll-fade'),
+                    blendMode: BlendMode.dstIn,
+                    shaderCallback: (bounds) => LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: const [Colors.transparent, Colors.white, Colors.white],
+                      stops: [0.0, topStop, 1.0],
+                    ).createShader(bounds),
+                    child: scrollView,
                   );
                 },
               ),

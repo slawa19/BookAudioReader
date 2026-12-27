@@ -661,5 +661,110 @@ void main() {
       expect(fallback, closeTo('iiii · iiii'.length * 12, 0.5), reason: 'no family means the Ahem test font');
       expect(width(uiFontFamily), lessThan(fallback * 0.6));
     });
+
+    test('stripNoteRefs removes footnote markers and cleans only removal boundaries', () {
+      // No noteRef: intentional double spaces, [sic], stress mark, and blank lines stay untouched.
+      const untouched = 'Word  [sic]  a\u0301.\n\nNext line.';
+      expect(stripNoteRefs(untouched, const []), untouched);
+      expect(
+        stripNoteRefs(
+          untouched,
+          const [TextSpanRange(start: 6, end: 11, style: SpanStyle.italic)],
+        ),
+        untouched,
+      );
+
+      // Trailing note on its own line (QA F5: "Кларе.\n[1]").
+      expect(
+        stripNoteRefs(
+          'Кларе.\n[1]',
+          const [TextSpanRange(start: 7, end: 10, style: SpanStyle.noteRef, noteId: 'n1')],
+        ),
+        'Кларе.',
+      );
+
+      // Standalone note line between two lines leaves no phantom blank line.
+      expect(
+        stripNoteRefs(
+          'Кларе.\n[1]\nПоезд',
+          const [TextSpanRange(start: 7, end: 10, style: SpanStyle.noteRef, noteId: 'n1')],
+        ),
+        'Кларе.\nПоезд',
+      );
+
+      // NBSP + closing guillemet / colon / semicolon.
+      expect(
+        stripNoteRefs(
+          'слово\u00A0[1]\u00A0»',
+          const [TextSpanRange(start: 6, end: 9, style: SpanStyle.noteRef, noteId: 'n1')],
+        ),
+        'слово»',
+      );
+      expect(
+        stripNoteRefs(
+          'слово [1]: дальше',
+          const [TextSpanRange(start: 6, end: 9, style: SpanStyle.noteRef, noteId: 'n1')],
+        ),
+        'слово: дальше',
+      );
+      expect(
+        stripNoteRefs(
+          'слово\u00A0[1]; дальше',
+          const [TextSpanRange(start: 6, end: 9, style: SpanStyle.noteRef, noteId: 'n1')],
+        ),
+        'слово; дальше',
+      );
+
+      // Unsorted and overlapping noteRef spans produce no RangeError or duplicates.
+      expect(
+        stripNoteRefs(
+          'Alpha [12]  beta.',
+          const [
+            TextSpanRange(start: 7, end: 10, style: SpanStyle.noteRef, noteId: 'n2'),
+            TextSpanRange(start: 6, end: 9, style: SpanStyle.noteRef, noteId: 'n1'),
+            TextSpanRange(start: -5, end: 0, style: SpanStyle.noteRef, noteId: 'bad'),
+          ],
+        ),
+        'Alpha beta.',
+      );
+    });
+
+    test('extractQuoteText strips noteRefs with rebased subSpans and keeps clampedSpan in Block.text offsets', () {
+      const text = 'Intro Кларе.\n[1]\nПоезд ушёл.';
+      final noteStart = text.indexOf('[1]');
+      final sliceStart = text.indexOf('Кларе.');
+      final book = Book(
+        id: 'note-book',
+        title: 'Book',
+        author: 'A',
+        language: 'ru',
+        chapters: const [Chapter(title: 'Ch 1', level: 1, firstBlock: 0, blockCount: 1)],
+        blocks: [
+          Block(
+            index: 0,
+            kind: BlockKind.paragraph,
+            text: text,
+            spans: [TextSpanRange(start: noteStart, end: noteStart + 3, style: SpanStyle.noteRef, noteId: 'n1')],
+          ),
+        ],
+        notes: const {},
+      );
+
+      final extracted = extractQuoteText(
+        book,
+        QuoteSpan(startBlock: 0, startOffset: sliceStart, endBlock: 0, endOffset: text.length),
+      );
+      expect(extracted.displayText, 'Кларе.\nПоезд ушёл.');
+      expect(extracted.clampedSpan.startOffset, sliceStart);
+      expect(extracted.clampedSpan.endOffset, text.length);
+
+      // Selecting only a noteRef returns empty displayText and valid non-inverted clampedSpan.
+      final onlyNote = extractQuoteText(
+        book,
+        QuoteSpan(startBlock: 0, startOffset: noteStart, endBlock: 0, endOffset: noteStart + 3),
+      );
+      expect(onlyNote.displayText, isEmpty);
+      expect(onlyNote.clampedSpan.endOffset, greaterThanOrEqualTo(onlyNote.clampedSpan.startOffset));
+    });
   });
 }
